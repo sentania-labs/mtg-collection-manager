@@ -142,24 +142,24 @@ the mistakes these tests exist to catch.
   client address, and answers with a growing delay rather than a lockout. A
   success clears the address-and-username count. While each client's own
   address reaches the server, nobody can lock an account out from another
-  address; behind a reverse proxy that means the trusted hop count is set. The client address comes from `X-Forwarded-For`
-  only through the number of trusted hops in `network.trusted_proxy_hops`
-  (default 0; starts from `TRUSTED_PROXY_HOPS`; a value an administrator has
-  saved wins). It is the entry the outermost trusted proxy appended, never the
-  leftmost, so a client cannot choose its own throttle key by writing the
-  header. At 0 hops the address-wide delay is capped at 30 seconds, because
-  every client behind a proxy then shares one address. The address-and-username
-  delay keeps its longer ceiling, so behind a proxy with 0 hops repeated wrong
-  passwords for one username from anyone can delay that username's sign-in
-  through the proxy for up to fifteen minutes, the real owner included.
-  Setting the trusted hop count (`TRUSTED_PROXY_HOPS` or the admin setting)
-  removes this. A client that reaches
-  the server directly while hops are trusted can still forge its address.
-  Memory is bounded by time, by a cap on usernames per address and by a cap on
-  tracked addresses, never by dropping live counts: past a cap, newcomers share
-  one count, whose delay never exceeds 30 seconds, so a flood of distinct
-  addresses cannot lock the administrator out. This holds with the hop count
-  set; see the 0-hop limitation above.
+  address; behind a reverse proxy that means the trusted hop count is set. The
+  client address comes from `X-Forwarded-For` only through the number of
+  trusted hops in `network.trusted_proxy_hops` (default 0; starts from
+  `TRUSTED_PROXY_HOPS`; a value an administrator has saved wins). It is the
+  entry the outermost trusted proxy appended, never the leftmost, so a client
+  cannot choose its own throttle key by writing the header. At 0 hops the
+  address-wide delay is capped at 30 seconds, because every client behind a
+  proxy then shares one address. The address-and-username delay keeps its
+  longer ceiling, so behind a proxy with 0 hops repeated wrong passwords for
+  one username from anyone can delay that username's sign-in through the proxy
+  for up to fifteen minutes, the real owner included. Setting the trusted hop
+  count (`TRUSTED_PROXY_HOPS` or the admin setting) removes this. A client that
+  reaches the server directly while hops are trusted can still forge its
+  address. Memory is bounded by time, by a cap on usernames per address and by
+  a cap on tracked addresses, never by dropping live counts: past a cap,
+  newcomers share one count, whose delay never exceeds 30 seconds, so a flood
+  of distinct addresses cannot lock the administrator out. This holds with the
+  hop count set; see the 0-hop limitation above.
 
 ## Adding an owner-scoped table
 
