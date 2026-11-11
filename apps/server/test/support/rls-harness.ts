@@ -31,6 +31,13 @@ export const TABLES: Record<string, TableClass> = {
   app_setting: 'installation',
   audit_event: 'installation',
   schema_migration: 'read-only',
+  // The card catalog: global card data the application role only reads.
+  card_set: 'read-only',
+  oracle_card: 'read-only',
+  printing: 'read-only',
+  printing_migration: 'read-only',
+  // The record of each sync, and the way an administrator asks for one.
+  catalog_sync: 'installation',
 };
 
 const OWNER_POLICY = '(owner_id = app_actor_id())';
@@ -38,6 +45,7 @@ const OWNER_POLICY = '(owner_id = app_actor_id())';
 const IS_ADMIN = '( SELECT app_actor_is_admin() AS app_actor_is_admin)';
 const SELF_OR_ADMIN = `((id = app_actor_id()) OR ${IS_ADMIN})`;
 const ADMIN_AS_SELF = `(${IS_ADMIN} AND (updated_by = app_actor_id()))`;
+const ADMIN_QUEUES_OWN_SYNC = `(${IS_ADMIN} AND (requested_by = app_actor_id()) AND (status = 'queued'::text) AND (trigger = 'manual'::text))`;
 
 interface PolicyShape {
   cmd: string;
@@ -73,6 +81,14 @@ const INSTALLATION: Record<string, { forced: boolean; policies: Record<string, P
     policies: {
       audit_event_insert: { cmd: 'INSERT', qual: null, with_check: '(actor_id = app_actor_id())' },
       audit_event_select: { cmd: 'SELECT', qual: IS_ADMIN, with_check: null },
+    },
+  },
+  catalog_sync: {
+    // Not forced: the worker updates these rows as the owning role. See ADR 0003.
+    forced: false,
+    policies: {
+      catalog_sync_select: { cmd: 'SELECT', qual: 'app_session_is_trusted()', with_check: null },
+      catalog_sync_insert: { cmd: 'INSERT', qual: null, with_check: ADMIN_QUEUES_OWN_SYNC },
     },
   },
 };

@@ -1,11 +1,14 @@
+import { tmpdir } from 'node:os';
+import { isAbsolute, join } from 'node:path';
 import { z } from 'zod';
 
 /**
  * The complete list of environment variables the server reads. Everything else
  * is a setting an administrator changes at runtime (see identity/settings.ts).
  *
- * IMAGE_CACHE_DIR, the sixth variable in the plan, arrives with the card
- * catalog; nothing reads it yet.
+ * IMAGE_CACHE_DIR is where cached card images are kept. The image sets it to
+ * the path the deployments mount a volume at; run from source, it falls back
+ * to a directory under the system's temporary directory.
  */
 const optional = z
   .string()
@@ -24,6 +27,9 @@ const envSchema = z.object({
     .regex(/^(\d|10)?$/, 'must be a whole number from 0 to 10')
     .optional()
     .transform((value) => (value === undefined || value === '' ? undefined : Number(value))),
+  IMAGE_CACHE_DIR: optional.refine((value) => value === undefined || isAbsolute(value), {
+    error: 'must be an absolute path',
+  }),
 });
 
 export interface Config {
@@ -37,7 +43,12 @@ export interface Config {
    * network.trusted_proxy_hops setting. A value an administrator has stored wins.
    */
   readonly trustedProxyHops: number | undefined;
+  /** Where cached card images are kept. */
+  readonly imageCacheDir: string;
 }
+
+/** Where images are cached when IMAGE_CACHE_DIR is not set. */
+export const DEFAULT_IMAGE_CACHE_DIR = join(tmpdir(), 'arcana-image-cache');
 
 export class ConfigError extends Error {
   override readonly name = 'ConfigError';
@@ -56,5 +67,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     adminUsername: parsed.data.ADMIN_USERNAME,
     adminPassword: parsed.data.ADMIN_PASSWORD,
     trustedProxyHops: parsed.data.TRUSTED_PROXY_HOPS,
+    imageCacheDir: parsed.data.IMAGE_CACHE_DIR ?? DEFAULT_IMAGE_CACHE_DIR,
   };
 }

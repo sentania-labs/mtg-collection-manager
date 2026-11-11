@@ -6,18 +6,29 @@
 
 name: arcana
 
+# The server and the worker are the same image started with different commands.
+# Deployments pin an exact version; the default follows the latest release.
+x-arcana-image: &arcana-image
+  image: ghcr.io/sentania-labs/arcana:${ARCANA_VERSION:-latest}
+  build: .
+  restart: unless-stopped
+  read_only: true
+  cap_drop:
+    - ALL
+  security_opt:
+    - no-new-privileges:true
+
 services:
   app:
-    # Deployments pin an exact version; the default follows the latest release.
-    image: ghcr.io/sentania-labs/arcana:${ARCANA_VERSION:-latest}
-    build: .
-    restart: unless-stopped
+    <<: *arcana-image
     depends_on:
       db:
         condition: service_healthy
     environment:
-      # These five are the only variables the server reads. Everything else is
-      # a setting an administrator changes in the application.
+      # These five are the variables the server takes from here. The sixth it
+      # reads, IMAGE_CACHE_DIR, is set in the image to the path the volume
+      # below is mounted at. Everything else is a setting an administrator
+      # changes in the application.
       DATABASE_URL: postgres://arcana:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/arcana
       APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
       # Read once, on the first start, to create the administrator.
@@ -28,11 +39,25 @@ services:
     ports:
       # A port, or address:port to listen on one interface only.
       - '${ARCANA_LISTEN:-8080}:8080'
-    read_only: true
-    cap_drop:
-      - ALL
-    security_opt:
-      - no-new-privileges:true
+    volumes:
+      # Card images fetched from Scryfall. Safe to delete: they are fetched again.
+      - image-cache:/var/cache/arcana/images
+
+  # Background jobs: keeps card data in step with Scryfall, on the schedule an
+  # administrator sets in the application, and when one presses "sync now".
+  worker:
+    <<: *arcana-image
+    command: ['worker']
+    # Time for a sync that is nearly done to finish before the worker stops.
+    stop_grace_period: 30s
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      DATABASE_URL: postgres://arcana:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/arcana
+      APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
+    # No ports: the worker finds its work in the database. Inside the
+    # container it answers the image's health check, and nothing else.
 
   db:
     image: postgres:17-alpine
@@ -51,3 +76,4 @@ services:
 
 volumes:
   db-data:
+  image-cache:

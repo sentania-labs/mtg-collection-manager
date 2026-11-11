@@ -1,7 +1,11 @@
 #!/usr/bin/env bash
 # Starts the Compose stack from a clean slate, the way an operator would, and
 # checks that it actually works: healthy, ready, first administrator can sign
-# in, and a restart keeps the data. Every secret is generated for this run.
+# in, the worker runs, card data loads and is searchable, and a restart keeps
+# the data. Every secret is generated for this run.
+#
+# Nothing here contacts Scryfall. The scheduled card data sync is turned off
+# before the worker starts, and the card data is the sample the tests use.
 #
 # Needs a Docker daemon. Run locally with `pnpm run smoke:compose`; CI runs the
 # same script.
@@ -69,8 +73,9 @@ login() {
     "${base}/api/v1/auth/login"
 }
 
-step "build and start"
-compose up --detach --build --wait --wait-timeout 240
+step "build and start the server"
+# The worker is started further down, once its schedule has been turned off.
+compose up --detach --build --wait --wait-timeout 240 db app
 
 step "liveness and readiness"
 curl --silent --show-error --fail "${base}/healthz" | grep --quiet '"status":"ok"'
@@ -104,6 +109,41 @@ if grep --quiet --fixed-strings "${admin_password}" "${workdir}/app.log"; then
   exit 1
 fi
 
+step "the worker starts, with the scheduled sync turned off first so that this test never calls Scryfall"
+curl --silent --show-error --fail --cookie "${cookies}" --request PUT \
+  --header 'content-type: application/json' --data '{"value":"off"}' \
+  "${base}/api/v1/admin/settings/catalog.sync_schedule"
+compose up --detach --wait --wait-timeout 120 worker
+for _ in $(seq 1 60); do
+  compose logs --no-color --no-log-prefix worker >"${workdir}/worker.log"
+  if grep --quiet '"msg":"worker: started"' "${workdir}/worker.log"; then break; fi
+  sleep 1
+done
+grep --quiet '"msg":"worker: started"' "${workdir}/worker.log"
+grep --quiet '"cron":"off"' "${workdir}/worker.log"
+if grep --invert-match --quiet '^{.*}$' "${workdir}/worker.log"; then
+  echo "non-JSON log lines from the worker:" >&2
+  grep --invert-match '^{.*}$' "${workdir}/worker.log" >&2
+  exit 1
+fi
+test "$(compose ps --status running --services | grep --count --line-regexp worker)" = "1"
+# The worker answers the image's health check, and is ready: it reached the database.
+compose exec --no-TTY worker node -e \
+  "fetch('http://127.0.0.1:8080/readyz').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+
+step "the same image loads a Scryfall bulk file from disk, and the cards are searchable"
+compose run --rm --no-TTY --volume "${root}/apps/server/test/fixtures:/fixtures:ro" \
+  app catalog load --file /fixtures/default-cards-sample.jsonl.gz >"${workdir}/load.log"
+grep --quiet '"outcome":"succeeded"' "${workdir}/load.log"
+grep --quiet '"printings":188' "${workdir}/load.log"
+curl --silent --show-error --fail --cookie "${cookies}" \
+  "${base}/api/v1/catalog/cards?q=force+of+w&include=printings" >"${workdir}/search.json"
+grep --quiet '"name":"Force of Will"' "${workdir}/search.json"
+grep --quiet '"printingCount":20' "${workdir}/search.json"
+curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/catalog/status" |
+  grep --quiet '"printings":188'
+expect_status 401 "${base}/api/v1/catalog/cards?q=force"
+
 step "a restart keeps accounts and sessions, and does not provision again"
 compose restart app
 compose up --detach --wait --wait-timeout 120
@@ -114,7 +154,7 @@ compose logs --no-color --no-log-prefix app >"${workdir}/app.log"
 grep --quiet '"msg":"an administrator already exists' "${workdir}/app.log"
 
 step "the same image runs the migration commands, and will not revert without --yes"
-compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1\]'
+compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2\]'
 if compose run --rm --no-TTY app migrate down --to 0 >"${workdir}/down.log" 2>&1; then
   echo "migrate down ran without --yes" >&2
   exit 1
@@ -126,9 +166,10 @@ curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/me" |
 # What each table holds, read as the bundled server's superuser.
 row_counts() {
   compose exec --no-TTY db psql --username arcana --dbname "$1" --tuples-only --no-align --command "
-    SELECT format('users=%s sessions=%s settings=%s audit=%s',
+    SELECT format('users=%s sessions=%s settings=%s audit=%s printings=%s',
       (SELECT count(*) FROM app_user), (SELECT count(*) FROM session),
-      (SELECT count(*) FROM app_setting), (SELECT count(*) FROM audit_event))"
+      (SELECT count(*) FROM app_setting), (SELECT count(*) FROM audit_event),
+      (SELECT count(*) FROM printing))"
 }
 
 # Restores a dump into a new database owned by, and restored as, the given role.
@@ -170,7 +211,7 @@ GRANT pg_read_all_data TO arcana_backup;
 SQL
 compose run --rm --no-TTY \
   --env "DATABASE_URL=postgres://own_arcana:${owner_password}@db:5432/own_arcana" \
-  app migrate up | grep --quiet '"applied":\[1\]'
+  app migrate up | grep --quiet '"applied":\[1,2\]'
 compose exec --no-TTY db psql --quiet --set ON_ERROR_STOP=1 --username arcana --dbname own_arcana <<'SQL'
 INSERT INTO app_user (username, role, password_hash) VALUES ('backup-check', 'admin', 'not-a-hash');
 INSERT INTO session (owner_id, token_hash, expires_at)
@@ -190,19 +231,23 @@ grep --quiet 'row-level security' "${workdir}/owner.err"
 compose exec --no-TTY db pg_dump --username arcana_backup own_arcana >"${workdir}/own.sql"
 restore_as own_arcana restored_own "${workdir}/own.sql"
 row_counts own_arcana
-test "$(row_counts own_arcana)" = "users=1 sessions=1 settings=1 audit=1"
-test "$(row_counts restored_own)" = "users=1 sessions=1 settings=1 audit=1"
+test "$(row_counts own_arcana)" = "users=1 sessions=1 settings=1 audit=1 printings=0"
+test "$(row_counts restored_own)" = "users=1 sessions=1 settings=1 audit=1 printings=0"
 # The restored tables belong to the owning role and are still protected.
 test "$(compose exec --no-TTY db psql --username arcana --dbname restored_own --tuples-only --no-align --command "
   SELECT count(*) FROM pg_class
    WHERE relname = 'session' AND relrowsecurity AND relforcerowsecurity
      AND pg_get_userbyid(relowner) = 'own_arcana'")" = "1"
 
-step "the container runs unprivileged on a read-only filesystem"
+step "the containers run unprivileged on a read-only filesystem; only the image cache is writable"
 test "$(compose exec --no-TTY app id -u)" != "0"
+test "$(compose exec --no-TTY worker id -u)" != "0"
 if compose exec --no-TTY app touch /app/should-not-be-writable 2>/dev/null; then
   echo "the application filesystem is writable" >&2
   exit 1
 fi
+# shellcheck disable=SC2016 # the variable is the container's, expanded there
+compose exec --no-TTY app sh -c \
+  'touch "$IMAGE_CACHE_DIR/.writable" && rm "$IMAGE_CACHE_DIR/.writable"'
 
 printf '\nsmoke test passed\n'

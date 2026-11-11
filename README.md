@@ -32,10 +32,12 @@ The application is being built behind the prototype, backend first. No applicati
 
 - [Implementation status](./docs/STATUS.md): what exists today, on one page
 - [Roadmap](./docs/ROADMAP.md)
-- [Deploying](./docs/DEPLOYMENT.md): Docker Compose and Helm, and the five environment variables
-- Decisions: [ADR 0001, stack](./docs/adr/0001-stack.md) · [ADR 0002, ownership enforcement](./docs/adr/0002-ownership-enforcement.md)
+- [Deploying](./docs/DEPLOYMENT.md): Docker Compose and Helm, the six environment variables, and loading card data
+- Decisions: [ADR 0001, stack](./docs/adr/0001-stack.md) · [ADR 0002, ownership enforcement](./docs/adr/0002-ownership-enforcement.md) · [ADR 0003, card catalog](./docs/adr/0003-card-catalog.md)
 
-What exists so far is the foundation: accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs.
+What exists so far is the foundation (accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs) and the card catalog: every Magic printing from Scryfall's bulk data, searchable locally, with legality, prices and cached images, kept current by a background worker.
+
+Card data and images are provided by [Scryfall](https://scryfall.com). Arcana is not affiliated with or endorsed by Scryfall. Arcana is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
 
 ### Run it
 
@@ -45,7 +47,7 @@ docker compose up -d --build
 curl http://127.0.0.1:8080/readyz
 ```
 
-The API is described at `http://127.0.0.1:8080/api/v1/openapi.json`.
+The API is described at `http://127.0.0.1:8080/api/v1/openapi.json`. There are no cards until the first sync; [Deploying](./docs/DEPLOYMENT.md#card-data) says how to start one.
 
 ### Work on it
 
@@ -74,7 +76,9 @@ pnpm run smoke:compose    # builds the image, starts the stack, signs in
 pnpm run check:chart      # lints and schema-checks the Helm chart; needs helm and kubeconform
 ```
 
-Layout: `packages/domain` holds rules with no I/O; `apps/server` is the API server, with its SQL migrations in `apps/server/migrations`; `deploy/helm/arcana` is the chart.
+The catalog tests load real card data: 188 printings copied from a Scryfall bulk file into `apps/server/test/fixtures`. No test contacts Scryfall.
+
+Layout: `packages/domain` holds rules with no I/O; `apps/server` is the API server and the worker, with its SQL migrations in `apps/server/migrations`; `deploy/helm/arcana` is the chart.
 
 ## GitHub Pages
 

@@ -94,6 +94,34 @@ resources:
   limits:
     memory: 512Mi
 
+# The background worker: the same image, started with `worker`. It keeps card
+# data in step with Scryfall, on the schedule an administrator sets in the
+# application and when one asks for a sync. It takes no requests; its port
+# answers health checks only. A sync streams about 80 MB of
+# card data into the database; it peaked under 400 MB of memory when measured.
+worker:
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 1Gi
+
+# Card images. The server fetches each from Scryfall the first time it is
+# viewed and keeps it here. How much it keeps is the catalog.image_cache_max_mb
+# setting in the application (2048 by default); leave the volume room above it.
+imageCache:
+  persistence:
+    # false keeps the cache in the pod: it starts empty after every restart
+    # and fills again as images are viewed. true keeps it in a volume. With a
+    # volume the server is replaced by stopping the old pod first.
+    enabled: false
+    size: 5Gi
+    # Empty uses the cluster's default storage class.
+    storageClass: ""
+  # The most disk the in-pod cache may use when persistence is off.
+  ephemeralSizeLimit: 3Gi
+
 podAnnotations: {}
 nodeSelector: {}
 tolerations: []

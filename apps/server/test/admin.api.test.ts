@@ -167,6 +167,9 @@ describe('administration', () => {
     it('list every setting with its value, default and description', async () => {
       const body = (await admin.request('GET', '/admin/settings')).json<SettingsBody>();
       expect(body.settings.map((s) => s.key).sort()).toEqual([
+        'catalog.image_cache_max_mb',
+        'catalog.sync_hour_utc',
+        'catalog.sync_schedule',
         'log.level',
         'network.trusted_proxy_hops',
         'session.lifetime_hours',

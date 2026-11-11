@@ -94,6 +94,11 @@ actor. Whether the actor is an administrator is read from the database by
 | `app_user` | The account directory. An account reads and updates its own row; an administrator manages all rows. A trigger stops an account changing its own name, role or enabled state. No DELETE grant: accounts are disabled, not deleted |
 | `app_setting` | Installation-wide. Anyone reads; only administrators write |
 | `audit_event` | Append-only. Any actor appends events about itself; only administrators read. No UPDATE or DELETE grant |
+| `card_set`, `oracle_card`, `printing`, `printing_migration` | The card catalog (ADR 0003). Card data, the same for everyone. The application role can only read them; the card data sync writes them as the owning role |
+| `catalog_sync` | The record of each card data sync. Anyone reads; an administrator can add a request for a sync, in their own name, and nothing else. No UPDATE or DELETE grant |
+
+`catalog_sync` has row-level security enabled but not forced, because the
+worker updates its rows as the owning role (ADR 0003).
 
 `app_user` has row-level security enabled but not forced. The owning role needs
 it for two things that happen before any actor exists: creating the first

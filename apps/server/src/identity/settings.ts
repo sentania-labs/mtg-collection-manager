@@ -29,6 +29,24 @@ export const SETTINGS = {
     schema: z.number().int().min(0).max(10),
     default: 0,
   },
+  'catalog.sync_schedule': {
+    description:
+      'How often card data is refreshed from Scryfall: daily, weekly (on Sundays), or off. Scryfall rebuilds its data once or twice a day, and prices are a day old at best, so daily is as fresh as it gets. Off leaves refreshing to "sync now". The worker picks a change up within a minute.',
+    schema: z.enum(['off', 'daily', 'weekly']),
+    default: 'daily',
+  },
+  'catalog.sync_hour_utc': {
+    description:
+      'The hour of the day, in UTC, at which the scheduled card data refresh runs. Scryfall publishes new data around 10:00 and 22:00 UTC.',
+    schema: z.number().int().min(0).max(23),
+    default: 11,
+  },
+  'catalog.image_cache_max_mb': {
+    description:
+      'How much disk the card image cache may use, in megabytes. Images are fetched from Scryfall the first time they are viewed and kept; past this limit the ones viewed longest ago are removed. Applies immediately on this server process.',
+    schema: z.number().int().min(50).max(1_000_000),
+    default: 2048,
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;
@@ -39,11 +57,9 @@ export function isSettingKey(key: string): key is SettingKey {
 }
 
 function defaults(): SettingValues {
-  return {
-    'session.lifetime_hours': SETTINGS['session.lifetime_hours'].default,
-    'log.level': SETTINGS['log.level'].default,
-    'network.trusted_proxy_hops': SETTINGS['network.trusted_proxy_hops'].default,
-  };
+  return Object.fromEntries(
+    Object.entries(SETTINGS).map(([key, definition]) => [key, definition.default]),
+  ) as SettingValues;
 }
 
 /**
