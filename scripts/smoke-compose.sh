@@ -110,8 +110,8 @@ compose up --detach --wait --wait-timeout 120
 curl --silent --show-error --fail "${base}/readyz" | grep --quiet '"status":"ready"'
 curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/me" |
   grep --quiet "\"username\":\"${admin_username}\""
-compose logs --no-color --no-log-prefix app |
-  grep --quiet '"msg":"an administrator already exists'
+compose logs --no-color --no-log-prefix app >"${workdir}/app.log"
+grep --quiet '"msg":"an administrator already exists' "${workdir}/app.log"
 
 step "the same image runs the migration commands, and will not revert without --yes"
 compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1\]'
