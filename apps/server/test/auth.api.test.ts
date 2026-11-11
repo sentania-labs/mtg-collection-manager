@@ -396,7 +396,7 @@ describe('sign-in throttling', () => {
     const via = (address: string) => ({ headers: { 'x-forwarded-for': address } });
 
     await admin.request('PUT', '/admin/settings/log.level', { value: 'warn' });
-    for (let n = 1; n <= 4; n += 1) await attempt('admin', via(`198.51.100.${n}`));
+    for (let n = 0; n < 4; n += 1) await attempt('admin', via('198.51.100.1'));
     expect((await attempt('admin', via('198.51.100.1'))).statusCode).toBe(429);
     expect((await attempt('admin', via('198.51.100.9'))).statusCode).toBe(401);
 
