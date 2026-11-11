@@ -162,9 +162,7 @@ describe('ownership enforcement', () => {
 
     it('will not resolve a token under another account’s identity', async () => {
       const tokenHash = randomBytes(32);
-      await t.db.withActor(alice, (scope) =>
-        createSession(scope, { tokenHash, lifetimeHours: 1 }),
-      );
+      await t.db.withActor(alice, (scope) => createSession(scope, { tokenHash, lifetimeHours: 1 }));
       expect(await t.db.withActor(alice, (s) => resolveSession(s, tokenHash))).toBeDefined();
       expect(await t.db.withActor(bob, (s) => resolveSession(s, tokenHash))).toBeUndefined();
       expect(await t.db.withActor(admin, (s) => resolveSession(s, tokenHash))).toBeUndefined();

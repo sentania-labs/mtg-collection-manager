@@ -85,7 +85,7 @@ export interface TestApp {
 }
 
 export async function startTestApp(
-  options: { signInLimits?: SignInLimits; trustedProxyHops?: number } = {},
+  options: { signInLimits?: SignInLimits; trustedProxyHops?: number | undefined } = {},
 ): Promise<TestApp> {
   const database = await createTestDatabase();
   const admin: Credentials = { username: 'admin', password: generatePassword() };

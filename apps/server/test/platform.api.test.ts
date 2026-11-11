@@ -57,19 +57,23 @@ describe('health', () => {
   });
 
   it('/readyz reports not ready when the database is unreachable', async () => {
-    const unreachable = new RuntimeDb('postgres://nobody@127.0.0.1:1/nothing');
+    // The app reads its settings while it is being built, so it needs a
+    // database then. Losing the database afterwards is what is under test.
+    const database = await createTestDatabase();
+    const unreachable = new RuntimeDb(database.url);
     const app = await buildApp({
       db: unreachable,
       sessionKey: randomBytes(32),
       expectedMigration: 1,
       logger: discardLogger(),
     });
+    await unreachable.destroy();
+    await database.drop();
     const response = await app.inject({ method: 'GET', url: '/readyz' });
     expect(response.statusCode).toBe(503);
     expect(response.json()).toEqual({ status: 'unavailable', reason: 'database' });
     expect((await app.inject({ method: 'GET', url: '/healthz' })).statusCode).toBe(200);
     await app.close();
-    await unreachable.destroy();
   });
 });
 
@@ -147,13 +151,16 @@ describe('API surface', () => {
   });
 
   it('does not leak internals when something unexpected fails', async () => {
-    const broken = new RuntimeDb('postgres://nobody@127.0.0.1:1/nothing');
+    const database = await createTestDatabase();
+    const broken = new RuntimeDb(database.url);
     const app = await buildApp({
       db: broken,
       sessionKey: randomBytes(32),
       expectedMigration: 1,
       logger: discardLogger(),
     });
+    await broken.destroy();
+    await database.drop();
     const response = await app.inject({
       method: 'POST',
       url: '/api/v1/auth/login',
@@ -164,7 +171,6 @@ describe('API surface', () => {
       error: { code: 'internal_error', message: 'Something went wrong on the server.' },
     });
     await app.close();
-    await broken.destroy();
   });
 });
 
