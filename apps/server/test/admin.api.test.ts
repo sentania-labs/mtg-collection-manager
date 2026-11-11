@@ -168,6 +168,7 @@ describe('administration', () => {
       const body = (await admin.request('GET', '/admin/settings')).json<SettingsBody>();
       expect(body.settings.map((s) => s.key).sort()).toEqual([
         'log.level',
+        'network.trust_proxy',
         'session.lifetime_hours',
       ]);
       for (const setting of body.settings) {

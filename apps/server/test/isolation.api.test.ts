@@ -1,15 +1,13 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, generatePassword, startTestApp, type TestApp } from './support/app.js';
 
-interface SessionsBody {
-  sessions: { id: string; current: boolean }[];
-}
-
 /**
  * Multi-user isolation through the HTTP API: one account replays requests
  * using another account's identifiers and must learn and change nothing.
  *
- * Sessions are the only owner-scoped resource so far. Each later milestone
+ * Sessions are the only owner-scoped resource so far, and they have no routes of
+their own, so what is exercised here is how they behave when one account's
+credentials are presented as, or acted on, another's. Each later milestone
  * that adds one (locations, lots, imports, decks, revisions) adds its routes
  * here in the same shape: list, read, change and delete with the other
  * account's identifiers.
@@ -19,9 +17,6 @@ describe('multi-user isolation over HTTP', () => {
   let alice: { id: string; client: Client };
   let bob: { id: string; client: Client };
   let admin: Client;
-
-  const sessionIds = async (client: Client) =>
-    (await client.request('GET', '/sessions')).json<SessionsBody>().sessions.map((s) => s.id);
 
   beforeAll(async () => {
     t = await startTestApp();
@@ -34,34 +29,32 @@ describe('multi-user isolation over HTTP', () => {
     await t.close();
   });
 
-  it('each account’s session list contains only its own sessions', async () => {
-    const aliceSessions = await sessionIds(alice.client);
-    const bobSessions = await sessionIds(bob.client);
-    expect(aliceSessions.length).toBeGreaterThan(0);
-    expect(bobSessions.length).toBeGreaterThan(0);
-    expect(aliceSessions.filter((id) => bobSessions.includes(id))).toEqual([]);
-  });
+  const token = (client: Client) => client.cookie?.split('.')[1] ?? '';
 
-  it('an account cannot end another account’s session, and is told only "not found"', async () => {
-    const [aliceSession] = await sessionIds(alice.client);
-    const response = await bob.client.request('DELETE', `/sessions/${aliceSession ?? ''}`);
-    expect(response.statusCode).toBe(404);
-
-    const missing = await bob.client.request(
-      'DELETE',
-      '/sessions/00000000-0000-4000-8000-000000000000',
-    );
-    // Someone else's session and a session that never existed look identical.
-    expect(response.json()).toEqual(missing.json());
-    expect(await sessionIds(alice.client)).toContain(aliceSession);
-  });
-
-  it('an administrator gets no special access to another account’s sessions', async () => {
-    const [aliceSession] = await sessionIds(alice.client);
-    const response = await admin.request('DELETE', `/sessions/${aliceSession ?? ''}`);
-    expect(response.statusCode).toBe(404);
-    expect(await sessionIds(admin)).not.toContain(aliceSession);
+  it('one account’s session token does not work under another account’s id', async () => {
+    const forged = t.client();
+    forged.cookie = `${bob.id}.${token(alice.client)}`;
+    expect((await forged.request('GET', '/me')).statusCode).toBe(401);
+    forged.cookie = `${admin.cookie?.split('.')[0] ?? ''}.${token(alice.client)}`;
+    expect((await forged.request('GET', '/me')).statusCode).toBe(401);
     expect((await alice.client.request('GET', '/me')).statusCode).toBe(200);
+  });
+
+  it('signing out ends the caller’s own session and nobody else’s', async () => {
+    const carol = await t.createUser('carol-out');
+    expect((await carol.client.request('POST', '/auth/logout')).statusCode).toBe(204);
+    expect((await alice.client.request('GET', '/me')).statusCode).toBe(200);
+    expect((await bob.client.request('GET', '/me')).statusCode).toBe(200);
+    expect((await admin.request('GET', '/me')).statusCode).toBe(200);
+  });
+
+  it('an administrator disabling one account ends that account’s sessions only', async () => {
+    const dave = await t.createUser('dave-disabled');
+    const response = await admin.request('PATCH', `/admin/users/${dave.id}`, { disabled: true });
+    expect(response.statusCode).toBe(200);
+    expect((await dave.client.request('GET', '/me')).statusCode).toBe(401);
+    expect((await alice.client.request('GET', '/me')).statusCode).toBe(200);
+    expect((await bob.client.request('GET', '/me')).statusCode).toBe(200);
   });
 
   it('/me always describes the caller', async () => {

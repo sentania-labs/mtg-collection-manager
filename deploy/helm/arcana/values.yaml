@@ -15,7 +15,7 @@ nameOverride: ""
 fullnameOverride: ""
 
 # One server process is the supported shape for the first release: sign-in
-# throttling and the log level setting are held per process.
+# throttling and the log level and proxy settings are held per process.
 replicaCount: 1
 
 secret:
@@ -75,7 +75,8 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
-  # Arcana reads the public scheme and host from X-Forwarded-* headers, so the
+  # Arcana reads the public scheme, host and client address from X-Forwarded-*
+  # headers only once an administrator sets network.trust_proxy to true, so the
   # ingress controller must set them (the common controllers do).
   host: ""
   tls:

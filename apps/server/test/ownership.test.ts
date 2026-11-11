@@ -7,7 +7,6 @@ import {
   createSession,
   deleteOtherSessions,
   deleteSession,
-  listSessions,
   resolveSession,
 } from '../src/identity/sessions.js';
 import { readSettings, writeSetting } from '../src/identity/settings.js';
@@ -38,7 +37,16 @@ describe('ownership enforcement', () => {
   let bob: Actor;
 
   const newSession = (scope: ActorScope) =>
-    createSession(scope, { tokenHash: randomBytes(32), lifetimeHours: 1, userAgent: 'test' });
+    createSession(scope, { tokenHash: randomBytes(32), lifetimeHours: 1 });
+
+  // Session ids the database shows this actor. No application filter: only
+  // row-level security decides.
+  const visibleSessionIds = async (actor: Actor) =>
+    (
+      await t.db.withActor(actor, (scope) =>
+        sql<{ id: string }>`SELECT id FROM session`.execute(scope.trx),
+      )
+    ).rows.map((row) => row.id);
 
   beforeAll(async () => {
     t = await startTestApp();
@@ -134,29 +142,28 @@ describe('ownership enforcement', () => {
   });
 
   describe('session repository', () => {
-    it('lists only the actor’s sessions', async () => {
+    it('shows each actor only their own sessions', async () => {
       const aliceSession = await t.db.withActor(alice, newSession);
       const bobSession = await t.db.withActor(bob, newSession);
-      const aliceList = await t.db.withActor(alice, listSessions);
-      const bobList = await t.db.withActor(bob, listSessions);
-      expect(aliceList.map((s) => s.id)).toContain(aliceSession.id);
-      expect(aliceList.map((s) => s.id)).not.toContain(bobSession.id);
-      expect(bobList.map((s) => s.id)).toContain(bobSession.id);
-      expect(bobList.map((s) => s.id)).not.toContain(aliceSession.id);
+      const aliceList = await visibleSessionIds(alice);
+      const bobList = await visibleSessionIds(bob);
+      expect(aliceList).toContain(aliceSession.id);
+      expect(aliceList).not.toContain(bobSession.id);
+      expect(bobList).toContain(bobSession.id);
+      expect(bobList).not.toContain(aliceSession.id);
     });
 
     it('will not delete another account’s session', async () => {
       const aliceSession = await t.db.withActor(alice, newSession);
       expect(await t.db.withActor(bob, (s) => deleteSession(s, aliceSession.id))).toBe(false);
       await t.db.withActor(bob, (s) => deleteOtherSessions(s, aliceSession.id));
-      const stillThere = await t.db.withActor(alice, listSessions);
-      expect(stillThere.map((s) => s.id)).toContain(aliceSession.id);
+      expect(await visibleSessionIds(alice)).toContain(aliceSession.id);
     });
 
     it('will not resolve a token under another account’s identity', async () => {
       const tokenHash = randomBytes(32);
       await t.db.withActor(alice, (scope) =>
-        createSession(scope, { tokenHash, lifetimeHours: 1, userAgent: null }),
+        createSession(scope, { tokenHash, lifetimeHours: 1 }),
       );
       expect(await t.db.withActor(alice, (s) => resolveSession(s, tokenHash))).toBeDefined();
       expect(await t.db.withActor(bob, (s) => resolveSession(s, tokenHash))).toBeUndefined();
@@ -345,7 +352,7 @@ describe('ownership enforcement', () => {
 
       // The same statements as this installation's own login role do see rows.
       expect((await t.db.loginLookup('alice'))?.id).toBe(alice.userId);
-      expect((await t.db.withActor(alice, listSessions)).length).toBeGreaterThan(0);
+      expect((await visibleSessionIds(alice)).length).toBeGreaterThan(0);
     });
   });
 

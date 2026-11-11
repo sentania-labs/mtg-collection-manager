@@ -108,8 +108,6 @@ describe('API surface', () => {
       '/api/v1/auth/logout',
       '/api/v1/me',
       '/api/v1/me/password',
-      '/api/v1/sessions',
-      '/api/v1/sessions/{id}',
       '/healthz',
       '/readyz',
     ]);

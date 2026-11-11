@@ -23,6 +23,12 @@ export const SETTINGS = {
     schema: z.enum(['debug', 'info', 'warn', 'error']),
     default: 'info',
   },
+  'network.trust_proxy': {
+    description:
+      'Whether a reverse proxy sits in front of Arcana and sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host. Leave off when clients reach the server directly: they could forge those headers. Applies immediately on this server process.',
+    schema: z.boolean(),
+    default: false,
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;
@@ -36,6 +42,7 @@ function defaults(): SettingValues {
   return {
     'session.lifetime_hours': SETTINGS['session.lifetime_hours'].default,
     'log.level': SETTINGS['log.level'].default,
+    'network.trust_proxy': SETTINGS['network.trust_proxy'].default,
   };
 }
 

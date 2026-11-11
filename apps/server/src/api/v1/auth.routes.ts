@@ -23,16 +23,11 @@ export const authRoutes =
     app.post(
       '/auth/login',
       {
-        // Per client address, checked before the body is read. A client that
-        // can forge its address (see the proxy notes in docs/DEPLOYMENT.md)
-        // gets past this one, which is why the handler also counts attempts
-        // per username.
-        config: { rateLimit: context.loginRateLimit },
         schema: {
           tags: ['auth'],
           summary: 'Sign in',
           description:
-            'Starts a session and sets the session cookie. Accounts are created by an administrator; there is no sign-up.',
+            'Starts a session and sets the session cookie. Accounts are created by an administrator; there is no sign-up. Repeated failures from one address are answered with 429 and a Retry-After delay that grows with each further failure.',
           body: z.object({
             username: z.string().max(256),
             password: z.string().max(PASSWORD_MAX_LENGTH * 4),
@@ -46,19 +41,24 @@ export const authRoutes =
         },
       },
       async (request, reply) => {
-        // Counted before any password work, on a key no header can change.
-        const attemptKey = request.body.username.trim().toLowerCase().slice(0, 64);
-        if (!context.loginAttempts.allow(attemptKey)) throw tooManyAttempts();
+        // Failures are throttled per client address and username, so an
+        // outsider slows only their own guessing. Checked before any password work.
+        const address = request.ip;
+        const attemptName = request.body.username.trim().toLowerCase().slice(0, 64);
+        const retryAfterMs = context.signInThrottle.retryAfterMs(address, attemptName);
+        if (retryAfterMs > 0) throw tooManyAttempts(retryAfterMs);
 
         const username = normalizeUsername(request.body.username);
         const candidate = username.ok ? await context.db.loginLookup(username.value) : undefined;
         const verified = candidate
           ? await verifyPassword(candidate.password_hash, request.body.password)
           : await verifyAgainstDecoy(request.body.password);
-        if (!candidate || !verified) {
+        const failed = () => {
+          context.signInThrottle.recordFailure(address, attemptName);
           request.log.info({ event: 'auth.login_failed' }, 'sign-in failed');
-          throw badCredentials();
-        }
+          return badCredentials();
+        };
+        if (!candidate || !verified) throw failed();
 
         const token = newSessionToken();
         const result = await context.db.withActor({ userId: candidate.id }, async (scope) => {
@@ -75,7 +75,6 @@ export const authRoutes =
           const session = await createSession(scope, {
             tokenHash: hashSessionToken(context.sessionKey, token),
             lifetimeHours: settings['session.lifetime_hours'],
-            userAgent: request.headers['user-agent'] ?? null,
           });
           await recordAudit(scope, {
             action: 'auth.login',
@@ -84,7 +83,8 @@ export const authRoutes =
           });
           return { user, session };
         });
-        if (!result) throw badCredentials();
+        if (!result) throw failed();
+        context.signInThrottle.recordSuccess(address, attemptName);
 
         setSessionCookie(request, reply, {
           userId: result.user.id,

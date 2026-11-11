@@ -7,6 +7,7 @@ import type { Config } from '../../src/config.js';
 import { latestVersion } from '../../src/db/migrator.js';
 import { RuntimeDb } from '../../src/db/runtime.js';
 import { deriveKey, SESSION_COOKIE } from '../../src/identity/tokens.js';
+import type { SignInLimits } from '../../src/platform/failure-throttle.js';
 import { loggerOptions, type Logger } from '../../src/platform/logger.js';
 import { prepareDatabase } from '../../src/startup.js';
 import { createTestDatabase, type TestDatabase } from './database.js';
@@ -84,7 +85,7 @@ export interface TestApp {
 }
 
 export async function startTestApp(
-  options: { loginAttemptsPerMinute?: number } = {},
+  options: { signInLimits?: SignInLimits } = {},
 ): Promise<TestApp> {
   const database = await createTestDatabase();
   const admin: Credentials = { username: 'admin', password: generatePassword() };
@@ -102,7 +103,7 @@ export async function startTestApp(
     sessionKey: deriveKey(config.appSecret, 'session-token'),
     expectedMigration: latestVersion(prepared.migrations),
     logger: discardLogger(),
-    loginAttemptsPerMinute: options.loginAttemptsPerMinute ?? 10_000,
+    signInLimits: options.signInLimits ?? { perUsername: 10_000, perAddress: 10_000 },
   });
   await app.ready();
 

@@ -6,7 +6,6 @@ export interface Session {
   readonly id: string;
   readonly createdAt: Date;
   readonly expiresAt: Date;
-  readonly userAgent: string | null;
 }
 
 export interface ResolvedSession {
@@ -14,28 +13,12 @@ export interface ResolvedSession {
   readonly user: { readonly id: string; readonly username: string; readonly role: UserRole };
 }
 
-const SESSION_COLUMNS = ['id', 'created_at', 'expires_at', 'user_agent'] as const;
-
-function toSession(row: {
-  id: string;
-  created_at: Date;
-  expires_at: Date;
-  user_agent: string | null;
-}): Session {
-  return {
-    id: row.id,
-    createdAt: row.created_at,
-    expiresAt: row.expires_at,
-    userAgent: row.user_agent,
-  };
-}
-
 // Every query below filters by the actor as well as relying on row-level
 // security. The filter is the application's layer; the policy is the backstop.
 
 export async function createSession(
   scope: ActorScope,
-  input: { tokenHash: Buffer; lifetimeHours: number; userAgent: string | null },
+  input: { tokenHash: Buffer; lifetimeHours: number },
 ): Promise<Session> {
   const row = await scope.trx
     .insertInto('session')
@@ -43,11 +26,10 @@ export async function createSession(
       owner_id: scope.actor.userId,
       token_hash: input.tokenHash,
       expires_at: sql<Date>`now() + make_interval(hours => ${input.lifetimeHours})`,
-      user_agent: input.userAgent?.slice(0, 255) ?? null,
     })
-    .returning(SESSION_COLUMNS)
+    .returning(['id', 'created_at', 'expires_at'])
     .executeTakeFirstOrThrow();
-  return toSession(row);
+  return { id: row.id, createdAt: row.created_at, expiresAt: row.expires_at };
 }
 
 /**
@@ -75,17 +57,6 @@ export async function resolveSession(
       user: { id: row.id, username: row.username, role: row.role },
     }
   );
-}
-
-export async function listSessions(scope: ActorScope): Promise<Session[]> {
-  const rows = await scope.trx
-    .selectFrom('session')
-    .select(SESSION_COLUMNS)
-    .where('owner_id', '=', scope.actor.userId)
-    .where('expires_at', '>', sql<Date>`now()`)
-    .orderBy('created_at', 'desc')
-    .execute();
-  return rows.map(toSession);
 }
 
 /** Returns false when the actor has no such session, including when it is someone else's. */

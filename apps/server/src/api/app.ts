@@ -1,6 +1,5 @@
 import { randomUUID } from 'node:crypto';
 import cookie from '@fastify/cookie';
-import rateLimit from '@fastify/rate-limit';
 import swagger from '@fastify/swagger';
 import Fastify, { type FastifyBaseLogger, type FastifyError, type FastifyInstance } from 'fastify';
 import {
@@ -11,10 +10,15 @@ import {
   validatorCompiler,
 } from 'fastify-type-provider-zod';
 import type { RuntimeDb } from '../db/runtime.js';
-import type { SettingValues } from '../identity/settings.js';
+import { readSettings, type SettingValues } from '../identity/settings.js';
 import { SESSION_COOKIE } from '../identity/tokens.js';
-import { AttemptLimiter } from '../platform/attempt-limiter.js';
 import { AppError } from '../platform/errors.js';
+import {
+  DEFAULT_SIGN_IN_LIMITS,
+  FailureThrottle,
+  SignInThrottle,
+  type SignInLimits,
+} from '../platform/failure-throttle.js';
 import { healthRoutes } from '../platform/health.js';
 import type { Logger } from '../platform/logger.js';
 import { authPlugin } from './auth.js';
@@ -29,20 +33,17 @@ export interface AppOptions {
   /** The newest migration this build ships; readiness compares the database against it. */
   readonly expectedMigration: number;
   readonly logger: Logger;
-  /** Sign-in attempts allowed per minute: per client address, and per username. */
-  readonly loginAttemptsPerMinute?: number;
+  /** Failed sign-ins tolerated before delays begin. */
+  readonly signInLimits?: SignInLimits;
 }
 
 /** What route modules need. */
 export interface ApiContext {
   readonly db: RuntimeDb;
   readonly sessionKey: Buffer;
-  /** Per client address, enforced by the rate-limit plugin before the body is read. */
-  readonly loginRateLimit: { max: number; timeWindow: string };
-  /** Sign-in attempts per username. */
-  readonly loginAttempts: AttemptLimiter;
-  /** Password-change attempts per account. */
-  readonly passwordAttempts: AttemptLimiter;
+  readonly signInThrottle: SignInThrottle;
+  /** Wrong current passwords per account on the change-password route. */
+  readonly passwordThrottle: FailureThrottle;
   /** Called after an administrator changes a setting, with the new values. */
   readonly onSettingsChanged: (settings: SettingValues) => void;
 }
@@ -56,11 +57,12 @@ function isFastifyError(error: unknown): error is FastifyError {
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // Typed as Fastify's own logger interface so plugins see the standard instance type.
   const loggerInstance: FastifyBaseLogger = options.logger;
+  let trustProxy = false;
   const app = Fastify({
     loggerInstance,
-    // Arcana is expected to sit behind a reverse proxy or ingress. Scheme, host
-    // and client address come from the X-Forwarded-* headers it sets.
-    trustProxy: true,
+    // Forwarded headers are believed only while the administrator's
+    // network.trust_proxy setting says a proxy is in front. Read per request.
+    trustProxy: () => trustProxy,
     genReqId: () => randomUUID(),
     bodyLimit: 64 * 1024,
   });
@@ -74,6 +76,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   app.setErrorHandler((error, request, reply) => {
     if (error instanceof AppError) {
+      if (error.headers) reply.headers(error.headers);
       return reply.code(error.statusCode).send({
         error: { code: error.code, message: error.message, details: error.details },
       });
@@ -93,13 +96,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     if (isResponseSerializationError(error)) {
       request.log.error({ err: error }, 'response did not match its schema');
     } else if (isFastifyError(error) && error.statusCode !== undefined && error.statusCode < 500) {
-      // Malformed JSON, unsupported media type, body too large, rate limit.
-      const status = error.statusCode;
-      return reply.code(status).send({
-        error: {
-          code: status === 429 ? 'rate_limited' : 'bad_request',
-          message: status === 429 ? 'Too many attempts. Try again shortly.' : error.message,
-        },
+      // Malformed JSON, unsupported media type, body too large.
+      return reply.code(error.statusCode).send({
+        error: { code: 'bad_request', message: error.message },
       });
     } else {
       request.log.error({ err: error }, 'unhandled error');
@@ -114,7 +113,6 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   );
 
   await app.register(cookie);
-  await app.register(rateLimit, { global: false });
   await app.register(swagger, {
     openapi: {
       openapi: '3.1.0',
@@ -135,16 +133,24 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   });
   await app.register(authPlugin, { db: options.db, sessionKey: options.sessionKey });
 
-  const attemptsPerMinute = options.loginAttemptsPerMinute ?? 10;
+  const applySettings = (settings: SettingValues) => {
+    app.log.level = settings['log.level'];
+    trustProxy = settings['network.trust_proxy'];
+  };
+  applySettings(await readSettings(options.db.global));
+
+  const signInLimits = options.signInLimits ?? DEFAULT_SIGN_IN_LIMITS;
   const context: ApiContext = {
     db: options.db,
     sessionKey: options.sessionKey,
-    loginRateLimit: { max: attemptsPerMinute, timeWindow: '1 minute' },
-    loginAttempts: new AttemptLimiter(attemptsPerMinute, 60_000),
-    passwordAttempts: new AttemptLimiter(attemptsPerMinute, 60_000),
-    onSettingsChanged: (settings) => {
-      app.log.level = settings['log.level'];
-    },
+    signInThrottle: new SignInThrottle(signInLimits),
+    passwordThrottle: new FailureThrottle({
+      freeFailures: signInLimits.perUsername,
+      baseDelayMs: 1_000,
+      maxDelayMs: 15 * 60_000,
+      forgetAfterMs: 15 * 60_000,
+    }),
+    onSettingsChanged: applySettings,
   };
 
   await app.register(

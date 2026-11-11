@@ -185,7 +185,6 @@ CREATE TABLE session (
   token_hash bytea       NOT NULL,
   created_at timestamptz NOT NULL DEFAULT now(),
   expires_at timestamptz NOT NULL,
-  user_agent text,
   CONSTRAINT session_token_hash_key UNIQUE (token_hash),
   -- Target for composite foreign keys from child tables, so a child row can
   -- never point at another account's parent.

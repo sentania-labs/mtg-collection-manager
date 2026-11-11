@@ -13,7 +13,6 @@ import {
 } from './db/migrator.js';
 import { RuntimeDb } from './db/runtime.js';
 import { BootstrapError } from './identity/bootstrap.js';
-import { readSettings } from './identity/settings.js';
 import { deriveKey } from './identity/tokens.js';
 import { createLogger, type Logger } from './platform/logger.js';
 import { prepareDatabase } from './startup.js';
@@ -53,8 +52,6 @@ async function serve(log: Logger, flags: { host: string; port: number }): Promis
       'an administrator already exists; ADMIN_USERNAME and ADMIN_PASSWORD are ignored and can be removed',
     );
   }
-
-  log.level = (await readSettings(db.global))['log.level'];
 
   const app = await buildApp({
     db,

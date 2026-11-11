@@ -21,7 +21,6 @@ export interface SessionTable {
   token_hash: Buffer;
   created_at: Timestamp;
   expires_at: Date;
-  user_agent: string | null;
 }
 
 export interface AppSettingTable {

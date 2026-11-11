@@ -1,5 +1,5 @@
 import { sql } from 'kysely';
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
 import {
   deriveKey,
   encodeSessionCookie,
@@ -11,9 +11,6 @@ import { type Client, generatePassword, startTestApp, type TestApp } from './sup
 
 interface UserBody {
   user: { id: string; username: string; role: string; disabled: boolean };
-}
-interface SessionsBody {
-  sessions: { id: string; current: boolean; userAgent: string | null }[];
 }
 interface ErrorBody {
   error: { code: string; message: string; details?: unknown };
@@ -42,13 +39,6 @@ describe('authentication', () => {
       expect(cookie?.expires).toBeInstanceOf(Date);
       // Plain HTTP in this test, so the cookie must not demand HTTPS.
       expect(cookie?.secure).toBeUndefined();
-    });
-
-    it('marks the cookie Secure when the request came over HTTPS through a proxy', async () => {
-      const response = await t.client().request('POST', '/auth/login', t.admin, {
-        headers: { 'x-forwarded-proto': 'https' },
-      });
-      expect(response.cookies.find((c) => c.name === SESSION_COOKIE)?.secure).toBe(true);
     });
 
     it('never returns or stores the password', async () => {
@@ -131,7 +121,6 @@ describe('authentication', () => {
     it('is required, and checked before the request body is looked at', async () => {
       for (const [method, path] of [
         ['GET', '/me'],
-        ['GET', '/sessions'],
         ['POST', '/me/password'],
         ['GET', '/admin/users'],
       ] as const) {
@@ -218,40 +207,6 @@ describe('authentication', () => {
     });
   });
 
-  describe('session list', () => {
-    it('shows the account’s sessions and marks the current one', async () => {
-      const user = await t.createUser('lister');
-      const second = t.client();
-      await second.request('POST', '/auth/login', user.credentials, {
-        headers: { 'user-agent': 'second-browser' },
-      });
-
-      const list = (await user.client.request('GET', '/sessions')).json<SessionsBody>().sessions;
-      expect(list).toHaveLength(2);
-      expect(list.filter((s) => s.current)).toHaveLength(1);
-      expect(list.map((s) => s.userAgent)).toContain('second-browser');
-    });
-
-    it('lets an account end one of its other sessions', async () => {
-      const user = await t.createUser('revoker');
-      const second = t.client();
-      await second.login(user.credentials);
-      const list = (await user.client.request('GET', '/sessions')).json<SessionsBody>().sessions;
-      const other = list.find((s) => !s.current);
-
-      const revoke = await user.client.request('DELETE', `/sessions/${other?.id ?? ''}`);
-      expect(revoke.statusCode).toBe(204);
-      expect((await second.request('GET', '/me')).statusCode).toBe(401);
-      expect((await user.client.request('GET', '/me')).statusCode).toBe(200);
-    });
-
-    it('rejects an id that is not a uuid', async () => {
-      const client = await t.adminClient();
-      const response = await client.request('DELETE', '/sessions/not-a-uuid');
-      expect(response.statusCode).toBe(400);
-    });
-  });
-
   describe('changing your own password', () => {
     it('requires the current password', async () => {
       const user = await t.createUser('changer-one');
@@ -306,18 +261,6 @@ describe('authentication', () => {
       expect((await client.request('GET', '/me')).statusCode).toBe(200);
     });
 
-    it('are accepted from the same origin, including behind a proxy', async () => {
-      const response = await t.client().request('POST', '/auth/login', t.admin, {
-        headers: {
-          origin: 'https://arcana.example',
-          host: 'internal:8080',
-          'x-forwarded-host': 'arcana.example',
-          'x-forwarded-proto': 'https',
-        },
-      });
-      expect(response.statusCode).toBe(200);
-    });
-
     it('do not block safe requests', async () => {
       const client = await t.adminClient();
       const response = await client.request('GET', '/me', undefined, {
@@ -328,75 +271,157 @@ describe('authentication', () => {
   });
 });
 
+describe('behind a reverse proxy', () => {
+  let t: TestApp;
+
+  beforeAll(async () => {
+    t = await startTestApp();
+  });
+
+  afterAll(async () => {
+    await t.close();
+  });
+
+  const throughProxy = (client: Client) =>
+    client.request('POST', '/auth/login', t.admin, {
+      headers: {
+        origin: 'https://arcana.example',
+        host: 'internal:8080',
+        'x-forwarded-host': 'arcana.example',
+        'x-forwarded-proto': 'https',
+      },
+    });
+
+  it('ignores forwarded headers until an administrator says a proxy is in front', async () => {
+    const response = await throughProxy(t.client());
+    expect(response.statusCode).toBe(403);
+
+    const plain = await t.client().request('POST', '/auth/login', t.admin, {
+      headers: { 'x-forwarded-proto': 'https' },
+    });
+    expect(plain.statusCode).toBe(200);
+    expect(plain.cookies.find((c) => c.name === SESSION_COOKIE)?.secure).toBeUndefined();
+  });
+
+  it('believes them from then on, without a restart', async () => {
+    const admin = await t.adminClient();
+    const put = await admin.request('PUT', '/admin/settings/network.trust_proxy', { value: true });
+    expect(put.statusCode).toBe(204);
+
+    const response = await throughProxy(t.client());
+    expect(response.statusCode).toBe(200);
+    expect(response.cookies.find((c) => c.name === SESSION_COOKIE)?.secure).toBe(true);
+  });
+});
+
 describe('sign-in throttling', () => {
   let t: TestApp;
 
   // A fresh server per test, so one test's attempts do not count in the next.
-  beforeEach(async () => {
-    t = await startTestApp({ loginAttemptsPerMinute: 3 });
-  });
+  async function start(limits: { perUsername: number; perAddress: number }) {
+    t = await startTestApp({ signInLimits: limits });
+  }
 
   afterEach(async () => {
     await t.close();
   });
 
-  const attempt = (username: string, extra: Parameters<Client['request']>[3] = {}) =>
-    t.client().request('POST', '/auth/login', { username, password: generatePassword() }, extra);
+  const attempt = (
+    username: string,
+    extra: Parameters<Client['request']>[3] = {},
+    password = generatePassword(),
+  ) => t.client().request('POST', '/auth/login', { username, password }, extra);
 
-  it('limits attempts from one address, and only that address', async () => {
-    const from = (address: string, username: string) =>
-      attempt(username, { remoteAddress: address });
+  const from = (address: string) => ({ remoteAddress: address });
 
-    // Different usernames each time, so only the per-address limit is in play.
-    for (const username of ['guess-one', 'guess-two', 'guess-three']) {
-      expect((await from('203.0.113.7', username)).statusCode).toBe(401);
+  it('slows an address that keeps failing against a username, with a Retry-After', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 });
+    for (let n = 0; n < 4; n += 1) {
+      expect((await attempt('admin', from('203.0.113.7'))).statusCode).toBe(401);
     }
-    const limited = await from('203.0.113.7', 'guess-four');
+    const limited = await attempt('admin', from('203.0.113.7'));
     expect(limited.statusCode).toBe(429);
     expect(limited.json<ErrorBody>().error.code).toBe('rate_limited');
-
-    expect((await from('203.0.113.8', 'guess-five')).statusCode).toBe(401);
-  });
-
-  it('limits attempts on one username even when the client forges a new address each time', async () => {
-    const spoofed = (n: number) =>
-      attempt('admin', { headers: { 'x-forwarded-for': `198.51.100.${n}` } });
-
-    for (let n = 1; n <= 3; n += 1) {
-      expect((await spoofed(n)).statusCode).toBe(401);
-    }
-    const limited = await spoofed(4);
-    expect(limited.statusCode).toBe(429);
-    expect(limited.json<ErrorBody>().error.code).toBe('rate_limited');
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThanOrEqual(1);
 
     // Capitalisation and padding are the same username.
-    const disguised = await t
-      .client()
-      .request(
-        'POST',
-        '/auth/login',
-        { username: '  ADMIN ', password: generatePassword() },
-        { headers: { 'x-forwarded-for': '198.51.100.99' } },
-      );
-    expect(disguised.statusCode).toBe(429);
-
-    // Another account is unaffected.
-    expect(
-      (await attempt('someone-else', { headers: { 'x-forwarded-for': '198.51.100.200' } }))
-        .statusCode,
-    ).toBe(401);
+    expect((await attempt('  ADMIN ', from('203.0.113.7'))).statusCode).toBe(429);
+    // The same address is still free to try another account.
+    expect((await attempt('someone-else', from('203.0.113.7'))).statusCode).toBe(401);
   });
 
-  it('limits guesses at the current password from a signed-in session', async () => {
+  it('does not let an outsider keep the real administrator from signing in', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 });
+    for (let n = 0; n < 20; n += 1) await attempt('admin', from('203.0.113.7'));
+    expect((await attempt('admin', from('203.0.113.7'))).statusCode).toBe(429);
+
+    const real = await t.client().request('POST', '/auth/login', t.admin, from('198.51.100.20'));
+    expect(real.statusCode).toBe(200);
+  });
+
+  it('ignores a forged X-Forwarded-For until a proxy is declared', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 });
+    for (let n = 1; n <= 4; n += 1) {
+      const forged = { headers: { 'x-forwarded-for': `198.51.100.${n}` } };
+      expect((await attempt('admin', forged)).statusCode).toBe(401);
+    }
+    const forged = { headers: { 'x-forwarded-for': '198.51.100.99' } };
+    expect((await attempt('admin', forged)).statusCode).toBe(429);
+  });
+
+  it('takes the client address from the proxy once one is declared', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 });
+    const admin = await t.adminClient();
+    await admin.request('PUT', '/admin/settings/network.trust_proxy', { value: true });
+
+    const via = (address: string) => ({ headers: { 'x-forwarded-for': address } });
+    for (let n = 0; n < 4; n += 1) await attempt('admin', via('198.51.100.1'));
+    expect((await attempt('admin', via('198.51.100.1'))).statusCode).toBe(429);
+    expect((await attempt('admin', via('198.51.100.2'))).statusCode).toBe(401);
+  });
+
+  it('also slows an address that tries many usernames, and only that address', async () => {
+    await start({ perUsername: 1_000, perAddress: 3 });
+    for (const username of ['guess-one', 'guess-two', 'guess-three', 'guess-four']) {
+      expect((await attempt(username, from('203.0.113.7'))).statusCode).toBe(401);
+    }
+    const limited = await attempt('guess-five', from('203.0.113.7'));
+    expect(limited.statusCode).toBe(429);
+    expect((await attempt('guess-five', from('203.0.113.8'))).statusCode).toBe(401);
+  });
+
+  it('counts failures only: signing in correctly never uses up attempts', async () => {
+    await start({ perUsername: 2, perAddress: 2 });
+    for (let n = 0; n < 10; n += 1) {
+      const response = await attempt('admin', from('203.0.113.7'), t.admin.password);
+      expect(response.statusCode).toBe(200);
+    }
+  });
+
+  it('forgets earlier failures for that account and address after a success', async () => {
+    await start({ perUsername: 2, perAddress: 1_000 });
+    const miss = () => attempt('admin', from('203.0.113.7'));
+    for (let round = 0; round < 3; round += 1) {
+      expect((await miss()).statusCode).toBe(401);
+      expect((await miss()).statusCode).toBe(401);
+      const ok = await attempt('admin', from('203.0.113.7'), t.admin.password);
+      expect(ok.statusCode).toBe(200);
+    }
+  });
+
+  it('slows guesses at the current password from a signed-in session', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 });
     const client = await t.adminClient();
     const guess = () =>
       client.request('POST', '/me/password', {
         currentPassword: generatePassword(),
         newPassword: generatePassword(),
       });
-    for (let n = 0; n < 3; n += 1) {
+    for (let n = 0; n < 4; n += 1) {
       expect((await guess()).statusCode).toBe(400);
     }
-    expect((await guess()).statusCode).toBe(429);
+    const limited = await guess();
+    expect(limited.statusCode).toBe(429);
+    expect(Number(limited.headers['retry-after'])).toBeGreaterThanOrEqual(1);
   });
 });

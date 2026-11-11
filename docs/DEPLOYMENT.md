@@ -28,6 +28,7 @@ through `GET` and `PUT /api/v1/admin/settings`:
 |---|---|---|
 | `session.lifetime_hours` | 720 | How long a sign-in lasts |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error` |
+| `network.trust_proxy` | `false` | `true` when a reverse proxy sits in front. See below |
 
 ## Docker Compose
 
@@ -77,9 +78,21 @@ run on a cluster.
 ## Behind a reverse proxy
 
 Arcana expects to sit behind a reverse proxy or ingress that terminates TLS.
-It reads the public scheme, host and client address from the `X-Forwarded-*`
-headers, and uses them to mark the session cookie `Secure`, to reject
-cross-site requests, and to throttle sign-in attempts per client address.
+Until an administrator says so, it does not believe the `X-Forwarded-*` headers:
+a client that reaches the server directly could set them to anything. Once a
+proxy is in front, sign in and set `network.trust_proxy` to `true`:
+
+```sh
+curl -b cookies.txt -X PUT http://127.0.0.1:8080/api/v1/admin/settings/network.trust_proxy \
+  -H 'content-type: application/json' -d '{"value": true}'
+```
+
+The setting takes effect immediately. With it on, Arcana reads the public
+scheme, host and client address from the headers, and uses them to mark the
+session cookie `Secure`, to reject cross-site requests, and to throttle
+sign-in attempts per client address. With it off, the session cookie is not
+marked `Secure` and every client appears to come from the proxy's address, so
+one person's failed sign-ins slow everyone's.
 
 The proxy must pass the public host through, in `Host` or `X-Forwarded-Host`.
 If it does not, Arcana sees a browser at `https://arcana.example` talking to
@@ -96,12 +109,21 @@ location / {
 }
 ```
 
-Do not expose the server port directly to an untrusted network. A client that
-reaches it directly can set those headers itself, which defeats the
-per-address sign-in limit. Sign-in attempts are also limited per username,
-which no header changes, so guessing one account's password stays slow either
-way. With Compose, `ARCANA_LISTEN=127.0.0.1:8080` keeps the port on the host
-for a proxy running there.
+Do not turn the setting on, or leave the port reachable, unless the proxy is
+the only way in: a client that reaches the server directly could then pick its
+own address and sidestep the throttling. With Compose,
+`ARCANA_LISTEN=127.0.0.1:8080` keeps the port on the host for a proxy running
+there.
+
+### Sign-in throttling
+
+Only failed sign-ins count. A client address that fails five times against one
+username, or twenty times in all, is answered with 429 and a `Retry-After`
+that doubles with each further failure, up to fifteen minutes. A correct
+sign-in clears the count for that address and username. The count is per
+address and username, so someone guessing at an account never keeps its owner
+from signing in from elsewhere. Counts are held in memory, forgotten fifteen minutes after
+the last delay ends, and reset when the server restarts.
 
 ## Database role
 

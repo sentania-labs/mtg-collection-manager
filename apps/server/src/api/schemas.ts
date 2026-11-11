@@ -57,12 +57,4 @@ export const userSchema = z.object({
   updatedAt: z.date(),
 });
 
-export const sessionSchema = z.object({
-  id: z.uuid(),
-  createdAt: z.date(),
-  expiresAt: z.date(),
-  userAgent: z.string().nullable(),
-  current: z.boolean(),
-});
-
 export const idParams = z.object({ id: z.uuid() });

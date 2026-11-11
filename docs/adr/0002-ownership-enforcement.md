@@ -138,11 +138,14 @@ the mistakes these tests exist to catch.
   runs as `arcana_app`, so the policies apply to it. An external database with
   a non-superuser owning role is the stricter configuration, and is the one
   the tests use.
-- Sign-in throttling is per client address and per username. The address
-  comes from `X-Forwarded-For`, which a client that reaches the server
-  directly can forge; the per-username count does not depend on it. The cost
-  of that second limit is that someone hammering a username can keep its owner
-  from signing in while they keep it up. Existing sessions are unaffected.
+- Sign-in throttling counts failures per client address and username, and per
+  client address, and answers with a growing delay rather than a lockout. A
+  success clears the address-and-username count. Nobody can lock an account
+  out from another address. The client address comes from `X-Forwarded-For`
+  only when an administrator has set `network.trust_proxy`; a client that
+  reaches the server directly while it is on can forge its address and
+  sidestep the limit. Memory is bounded by time and by a cap on usernames
+  tracked per address, never by dropping live counts.
 
 ## Adding an owner-scoped table
 

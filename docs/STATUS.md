@@ -28,8 +28,8 @@ Updated 2026-11-10. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
   accounts cannot read or write each other's rows. See ADR 0002.
 - **Accounts and sessions.** Local accounts created by an administrator. No
   self sign-up, no email. Argon2id password hashes, server-side sessions,
-  sign-in throttling per client address and per username. An account can list
-  and end its own sessions and change its own password.
+  sign-in throttling by failed attempts per client address and username, and
+  per client address. An account can sign out and change its own password.
 - **Administration endpoints.** Create, list, disable, enable, promote and
   reset accounts; read and change settings; read the audit trail. The last
   active administrator cannot be removed.
@@ -48,7 +48,8 @@ Four environment variables, and no others: `DATABASE_URL`, `APP_SECRET`,
 the card catalog in M2.
 
 Everything else is a setting an administrator changes at runtime. Today there
-are two: session lifetime and log level.
+are three: session lifetime, log level, and whether a reverse proxy is in
+front.
 
 ## Known gaps in M1
 
@@ -62,8 +63,8 @@ are two: session lifetime and log level.
   security on the real cluster are unproven until the first deployment.
 - **No published image.** The image is built locally and in CI. Publishing
   comes with the first release.
-- **Single server process.** Sign-in throttling and the log level setting are
-  held per process, so the chart runs one replica.
+- **Single server process.** Sign-in throttling and the log level and proxy
+  settings are held per process, so the chart runs one replica.
 - **No background worker yet.** The queue arrives with the first job, in M2.
 
 ## Open product decisions
