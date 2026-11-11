@@ -1,28 +1,31 @@
-# MTG Collection Manager — Product & UX Specification
+# Arcana — MTG Collection Manager
 
-**Status:** Discovery and UX prototype, v0.3. This repository is not yet an implemented MTG application.
+**Product design repository · UX v0.4 (in progress)**
 
-## Browse the prototype
+[**Interactive 36-screen UX prototype**](./index.html) · [UX design direction v0.4](./docs/UX_DIRECTION_v0.4.md) · [Product spec v0.3](./docs/PRODUCT_SPEC_v0.3.md)
 
-- [Interactive UX atlas (36 screens)](./index.html)
+## What we're building
+
+Collection and deck management for independent users, aiming at Moxfield breadth over incremental releases, including unique altered physical copies, deck version history and comparisons, competitive event journals, metagame-aware inventory analysis, Flexslot-style sideboard plans, configurable AI providers and hybrid tournament simulation.
+
+**Each user has their own collection. There are no shared collections or household inventory pools.**
+
+## Design direction
+
+**More old Reddit / MTGTop8, less modern dashboard.** Compact typography, content-first tables and decklists, flat surfaces, minimal interface chrome, desktop density and mobile event workflows. Initial v0.4 redesign prioritizes the collection browser, deck list, text deck editor and visual grid. The other 32 screens use the lighter base design pending individual polish.
+
+## Documents
+
 - [Product specification v0.3](./docs/PRODUCT_SPEC_v0.3.md)
-- [Screen coverage / feature matrix](./docs/SCREEN_COVERAGE.md)
-- [UX review and acceptance criteria](./docs/UX_REVIEW.md)
-- [Previous specification v0.2](./docs/prior-spec-v0.2.md)
+- [UX direction v0.4](./docs/UX_DIRECTION_v0.4.md)
+- [Screen coverage matrix](./docs/SCREEN_COVERAGE.md)
+- [UX review checklist](./docs/UX_REVIEW.md)
+- [Previous product specification v0.2](./docs/prior-spec-v0.2.md)
 
-The interactive atlas is a **standalone HTML file**, so it can be opened locally without dependencies. When GitHub Pages is enabled, `index.html` will become the website's homepage.
+## Prototype status
 
-## Product principles
-
-- Every user has a **completely independent** account, inventory, and collection. **No shared collections.**
-- Broad Moxfield-style feature parity pursued incrementally, with Archidekt-inspired visual deckbuilding and Flexslot-inspired sideboarding workflows.
-- Individual alters, inventory locations, historical deck revisions, event journal, card-usage intelligence and metagame-aware advice.
-- Tool-enabled AI assistant with approval gates for changes; OpenAI, Anthropic, Gemini, and OpenAI-compatible endpoints, including local LLMs.
-- Hybrid tournament simulation: full Swiss Monte Carlo field + progressively deeper deterministic game interactions.
-- Self-hosted first, deployment-portable, with almost all configuration in an administrator UI.
+This is a **navigation and visual prototype**, not a functioning collection manager. All values, tournament data and recommendations are illustrative. Card tiles without real artwork are marked as placeholders. No API, database or authentication is connected.
 
 ## GitHub Pages
 
-Repository administrator: go to **Settings → Pages**, select **Deploy from a branch**, branch **main**, folder **/(root)**, then save. Public access depends on the repository visibility and GitHub plan/settings. Do not assume the site is live until deployment succeeds.
-
-This prototype is a visual UX atlas, not a functional collection manager.
+Open Settings → Pages, and select Deploy from branch → main → /(root). Repository visibility and the organization's Pages entitlements determine whether a public site can be enabled.
