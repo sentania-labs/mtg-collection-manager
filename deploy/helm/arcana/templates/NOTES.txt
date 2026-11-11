@@ -1,0 +1,25 @@
+Arcana is starting. On the first start it applies its database migrations and
+creates the administrator from ADMIN_USERNAME and ADMIN_PASSWORD.
+
+Watch it become ready:
+
+  kubectl --namespace {{ .Release.Namespace }} rollout status deployment/{{ include "arcana.fullname" . }}
+
+{{- if .Values.ingress.enabled }}
+
+Then open http{{ if .Values.ingress.tls.secretName }}s{{ end }}://{{ .Values.ingress.host }}/healthz
+{{- else }}
+
+Reach it from your machine:
+
+  kubectl --namespace {{ .Release.Namespace }} port-forward service/{{ include "arcana.fullname" . }} 8080:{{ .Values.service.port }}
+  curl http://127.0.0.1:8080/readyz
+{{- end }}
+
+Once the administrator has signed in, ADMIN_USERNAME and ADMIN_PASSWORD are
+never read again and can be removed from the Secret or the values.
+{{- if .Values.postgresql.enabled }}
+
+The bundled PostgreSQL is a single instance with no backups. Back it up
+yourself or move to an external database before you rely on it.
+{{- end }}

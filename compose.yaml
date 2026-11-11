@@ -1,0 +1,53 @@
+# Arcana with its own PostgreSQL. Copy .env.example to .env, fill it in, then:
+#
+#   docker compose up -d --build
+#
+# See docs/DEPLOYMENT.md for what each value is and how to use an existing database.
+
+name: arcana
+
+services:
+  app:
+    # Deployments pin an exact version; the default follows the latest release.
+    image: ghcr.io/sentania-labs/arcana:${ARCANA_VERSION:-latest}
+    build: .
+    restart: unless-stopped
+    depends_on:
+      db:
+        condition: service_healthy
+    environment:
+      # These five are the only variables the server reads. Everything else is
+      # a setting an administrator changes in the application.
+      DATABASE_URL: postgres://arcana:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/arcana
+      APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
+      # Read once, on the first start, to create the administrator.
+      ADMIN_USERNAME: ${ADMIN_USERNAME:-}
+      ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Number of reverse proxies in front (1 for one proxy). 0 or unset: none. See docs/DEPLOYMENT.md.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-}
+    ports:
+      # A port, or address:port to listen on one interface only.
+      - '${ARCANA_LISTEN:-8080}:8080'
+    read_only: true
+    cap_drop:
+      - ALL
+    security_opt:
+      - no-new-privileges:true
+
+  db:
+    image: postgres:17-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: arcana
+      POSTGRES_DB: arcana
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ['CMD-SHELL', 'pg_isready --username arcana --dbname arcana']
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  db-data:

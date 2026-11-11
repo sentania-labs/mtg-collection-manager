@@ -1,0 +1,181 @@
+import { randomUUID } from 'node:crypto';
+import cookie from '@fastify/cookie';
+import swagger from '@fastify/swagger';
+import Fastify, { type FastifyBaseLogger, type FastifyError, type FastifyInstance } from 'fastify';
+import {
+  hasZodFastifySchemaValidationErrors,
+  isResponseSerializationError,
+  jsonSchemaTransform,
+  serializerCompiler,
+  validatorCompiler,
+} from 'fastify-type-provider-zod';
+import type { RuntimeDb } from '../db/runtime.js';
+import { readSettings, type SettingValues } from '../identity/settings.js';
+import { SESSION_COOKIE } from '../identity/tokens.js';
+import { AppError } from '../platform/errors.js';
+import {
+  DEFAULT_SIGN_IN_LIMITS,
+  FailureThrottle,
+  SignInThrottle,
+  type SignInLimits,
+} from '../platform/failure-throttle.js';
+import { healthRoutes } from '../platform/health.js';
+import type { Logger } from '../platform/logger.js';
+import { authPlugin } from './auth.js';
+import { adminRoutes } from './v1/admin.routes.js';
+import { authRoutes } from './v1/auth.routes.js';
+import { meRoutes } from './v1/me.routes.js';
+
+export interface AppOptions {
+  readonly db: RuntimeDb;
+  /** HMAC key for session tokens, derived from APP_SECRET. */
+  readonly sessionKey: Buffer;
+  /** The newest migration this build ships; readiness compares the database against it. */
+  readonly expectedMigration: number;
+  readonly logger: Logger;
+  /** Failed sign-ins tolerated before delays begin. */
+  readonly signInLimits?: SignInLimits;
+  /** Starting value of network.trusted_proxy_hops, from TRUSTED_PROXY_HOPS. A stored one wins. */
+  readonly trustedProxyHops?: number | undefined;
+}
+
+/** What route modules need. */
+export interface ApiContext {
+  readonly db: RuntimeDb;
+  readonly sessionKey: Buffer;
+  /** Setting values the server started with, which stand in for defaults. */
+  readonly startupSettings: Partial<SettingValues>;
+  readonly signInThrottle: SignInThrottle;
+  /** Wrong current passwords per account on the change-password route. */
+  readonly passwordThrottle: FailureThrottle;
+  /** Called after an administrator changes a setting, with the new values. */
+  readonly onSettingsChanged: (settings: SettingValues) => void;
+}
+
+export const API_PREFIX = '/api/v1';
+
+function isFastifyError(error: unknown): error is FastifyError {
+  return error instanceof Error && 'statusCode' in error;
+}
+
+export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
+  // Typed as Fastify's own logger interface so plugins see the standard instance type.
+  const loggerInstance: FastifyBaseLogger = options.logger;
+  let trustedProxyHops = 0;
+  const app = Fastify({
+    loggerInstance,
+    // Forwarded headers are believed only from the nearest trusted_proxy_hops
+    // hops, counting from the socket, so the client address is the one the
+    // outermost trusted proxy appended and never an entry the client wrote.
+    // Read per request.
+    trustProxy: (_address, hop) => hop < trustedProxyHops,
+    genReqId: () => randomUUID(),
+    bodyLimit: 64 * 1024,
+  });
+
+  // JSON is the only request body the API accepts. Dropping the text/plain
+  // parser also closes the one body type a cross-site HTML form can send.
+  app.removeContentTypeParser('text/plain');
+
+  app.setValidatorCompiler(validatorCompiler);
+  app.setSerializerCompiler(serializerCompiler);
+
+  app.setErrorHandler((error, request, reply) => {
+    if (error instanceof AppError) {
+      if (error.headers) reply.headers(error.headers);
+      return reply.code(error.statusCode).send({
+        error: { code: error.code, message: error.message, details: error.details },
+      });
+    }
+    if (hasZodFastifySchemaValidationErrors(error)) {
+      return reply.code(400).send({
+        error: {
+          code: 'validation_failed',
+          message: 'The request is not valid.',
+          details: error.validation.map((issue) => ({
+            path: issue.instancePath,
+            message: issue.message,
+          })),
+        },
+      });
+    }
+    if (isResponseSerializationError(error)) {
+      request.log.error({ err: error }, 'response did not match its schema');
+    } else if (isFastifyError(error) && error.statusCode !== undefined && error.statusCode < 500) {
+      // Malformed JSON, unsupported media type, body too large.
+      return reply.code(error.statusCode).send({
+        error: { code: 'bad_request', message: error.message },
+      });
+    } else {
+      request.log.error({ err: error }, 'unhandled error');
+    }
+    return reply.code(500).send({
+      error: { code: 'internal_error', message: 'Something went wrong on the server.' },
+    });
+  });
+
+  app.setNotFoundHandler((_request, reply) =>
+    reply.code(404).send({ error: { code: 'not_found', message: 'No such route.' } }),
+  );
+
+  await app.register(cookie);
+  await app.register(swagger, {
+    openapi: {
+      openapi: '3.1.0',
+      info: {
+        title: 'Arcana API',
+        version: '1',
+        description:
+          'Versioned by path. Breaking changes get a new prefix; /api/v1 only ever gains fields and routes.',
+      },
+      components: {
+        securitySchemes: {
+          session: { type: 'apiKey', in: 'cookie', name: SESSION_COOKIE },
+        },
+      },
+      security: [{ session: [] }],
+    },
+    transform: jsonSchemaTransform,
+  });
+  await app.register(authPlugin, { db: options.db, sessionKey: options.sessionKey });
+
+  const applySettings = (settings: SettingValues) => {
+    app.log.level = settings['log.level'];
+    trustedProxyHops = settings['network.trusted_proxy_hops'];
+  };
+  const startupSettings: Partial<SettingValues> =
+    options.trustedProxyHops === undefined
+      ? {}
+      : { 'network.trusted_proxy_hops': options.trustedProxyHops };
+  applySettings(await readSettings(options.db.global, startupSettings));
+
+  const signInLimits = options.signInLimits ?? DEFAULT_SIGN_IN_LIMITS;
+  const context: ApiContext = {
+    db: options.db,
+    sessionKey: options.sessionKey,
+    startupSettings,
+    signInThrottle: new SignInThrottle(signInLimits, () => trustedProxyHops > 0),
+    passwordThrottle: new FailureThrottle({
+      freeFailures: signInLimits.perUsername,
+      baseDelayMs: 1_000,
+      maxDelayMs: 15 * 60_000,
+      forgetAfterMs: 15 * 60_000,
+    }),
+    onSettingsChanged: applySettings,
+  };
+
+  await app.register(
+    healthRoutes({ db: options.db, expectedMigration: options.expectedMigration }),
+  );
+  await app.register(
+    async (api) => {
+      await api.register(authRoutes(context));
+      await api.register(meRoutes(context));
+      await api.register(adminRoutes(context), { prefix: '/admin' });
+      api.get('/openapi.json', { schema: { hide: true } }, () => app.swagger());
+    },
+    { prefix: API_PREFIX },
+  );
+
+  return app;
+}

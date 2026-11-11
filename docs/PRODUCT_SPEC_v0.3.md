@@ -2,7 +2,7 @@
 
 **Product / UX specification v0.3 · 2026-11-10 · Working title only**
 
-> This document supersedes v0.2 where requirements conflict. Its companion `mockups.html` is a 36-screen visual UX atlas and `screenshots/` contains captured screen references. Mockups are illustrative and non-functional; they are not a coded product implementation. Competitive numbers, prices, deck allocations, card contents and usage are synthetic examples.
+> This document supersedes v0.2 where requirements conflict. Its companion `index.html`, at the repository root, is a 36-screen visual UX atlas. Mockups are illustrative and non-functional; they are not a coded product implementation. Competitive numbers, prices, deck allocations, card contents and usage are synthetic examples.
 
 ## 1. Vision and product boundaries
 
@@ -35,7 +35,7 @@ A polished, self-hostable Magic: The Gathering card collection and deckbuilding 
 
 ## 3. UX atlas: 36 screens and their roles
 
-The `mockups.html` atlas groups the following screens. Each has an exact deep link `mockups.html?screen=<id>`. Example `?screen=sideboard`.
+The `index.html` atlas groups the following screens. Each has an exact deep link `index.html?screen=<id>`. Example `?screen=sideboard`.
 
 | Surface | Screens / IDs | Priority |
 |---|---|---|
@@ -165,7 +165,7 @@ This UX atlas is an original concept based on documented *capabilities*, not cop
 
 ## 10. Mockup limitations and handoff notes
 
-- `mockups.html` is a **navigable static product visualization**, not a functioning prototype application. Navigation works; visible command buttons either navigate or show a prototype notice. No durable data mutations, real authentication, uploads, card search, audio recording, provider connections, rules simulation, or integrations.
+- `index.html` is a **navigable static product visualization**, not a functioning prototype application. Navigation works; visible command buttons either navigate or show a prototype notice. No durable data mutations, real authentication, uploads, card search, audio recording, provider connections, rules simulation, or integrations.
 - Screen content is invented/synthetic: do not use prices, sample deck allocations or chart values to make strategic decisions.
 - Card art intentionally uses abstract placeholders; actual card images require permitted licensing/attribution/caching policies.
 - UI is intentionally dense on desktop; the mobile journal has a dedicated focused phone concept. Mobile deck/collection need further usability iterations and user testing.
