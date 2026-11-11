@@ -184,6 +184,7 @@ describe('structured logs', () => {
       appSecret: randomBytes(32).toString('hex'),
       adminUsername: 'admin',
       adminPassword: password,
+      trustedProxyHops: undefined,
     };
     await prepareDatabase(config);
     const db = new RuntimeDb(database.url);
@@ -239,6 +240,7 @@ describe('waiting for the database at startup', () => {
     appSecret: randomBytes(32).toString('hex'),
     adminUsername: 'admin',
     adminPassword: generatePassword(),
+    trustedProxyHops: undefined,
   });
 
   it('keeps trying while the database is not accepting connections, then gives up', async () => {
@@ -298,6 +300,7 @@ describe('first-start administrator', () => {
       appSecret,
       adminUsername: undefined,
       adminPassword: undefined,
+      trustedProxyHops: undefined,
     };
     await expect(prepareDatabase(config)).rejects.toThrow(BootstrapError);
     await expect(prepareDatabase({ ...config, adminUsername: 'admin' })).rejects.toThrow(
@@ -312,6 +315,7 @@ describe('first-start administrator', () => {
       appSecret,
       adminUsername: 'admin',
       adminPassword: 'too-short',
+      trustedProxyHops: undefined,
     };
     const failure = await prepareDatabase(config).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(BootstrapError);
@@ -331,6 +335,7 @@ describe('first-start administrator', () => {
       appSecret,
       adminUsername: 'Owner',
       adminPassword: password,
+      trustedProxyHops: undefined,
     };
     const prepared = await prepareDatabase(config);
     expect(prepared.bootstrap).toMatchObject({ outcome: 'created', username: 'owner' });
@@ -359,6 +364,7 @@ describe('first-start administrator', () => {
       appSecret,
       adminUsername: 'someone-else',
       adminPassword: generatePassword(),
+      trustedProxyHops: undefined,
     });
     expect(prepared.bootstrap).toEqual({ outcome: 'exists', credentialsIgnored: true });
     expect((await admins()).rows).toEqual([{ username: 'owner' }]);
@@ -370,6 +376,7 @@ describe('first-start administrator', () => {
       appSecret,
       adminUsername: undefined,
       adminPassword: undefined,
+      trustedProxyHops: undefined,
     });
     expect(prepared.bootstrap).toEqual({ outcome: 'exists', credentialsIgnored: false });
   });
@@ -381,6 +388,7 @@ describe('first-start administrator', () => {
       appSecret,
       adminUsername: 'admin',
       adminPassword: generatePassword(),
+      trustedProxyHops: undefined,
     };
     const results = await Promise.all([prepareDatabase(config), prepareDatabase(config)]);
     expect(results.map((r) => r.bootstrap.outcome).sort()).toEqual(['created', 'exists']);
