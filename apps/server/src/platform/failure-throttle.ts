@@ -8,8 +8,10 @@ export interface ThrottleOptions {
   readonly forgetAfterMs: number;
   /** Most distinct keys tracked per group. Further keys share one entry. */
   readonly maxKeysPerGroup?: number;
-  /** Most distinct groups tracked. Further groups share one. */
+  /** Most distinct groups tracked, counting the shared one. Further groups share it. */
   readonly maxGroups?: number;
+  /** The longest delay on a shared slot: the shared group, or the shared key within a group. */
+  readonly sharedMaxDelayMs?: number;
 }
 
 interface Entry {
@@ -34,13 +36,20 @@ const OVERFLOW_GROUP = '*overflow*';
  * Entries are grouped (by client address, say). Memory stays bounded without
  * ever dropping a live entry to make room: entries expire with time, and once
  * a group holds `maxKeysPerGroup` keys, or `maxGroups` groups are tracked, the
- * rest share one entry.
+ * rest share one entry. Many different clients land on a shared entry, so its
+ * delay is held to `sharedMaxDelayMs`: still a slowdown, never a long lockout
+ * for a client that only happens to be untracked.
  *
  * Held per process: with more than one server process each keeps its own.
  */
 export class FailureThrottle {
   readonly #groups = new Map<string, Map<string, Entry>>();
   #nextSweep = 0;
+
+  /** How many groups are tracked right now, including the shared one. */
+  get trackedGroups(): number {
+    return this.#groups.size;
+  }
 
   constructor(private readonly options: ThrottleOptions) {}
 
@@ -68,7 +77,7 @@ export class FailureThrottle {
     entry.failures += 1;
     entry.previousFailedAt = entry.failedAt;
     entry.failedAt = now;
-    this.#setDelay(entry, now, maxDelayMs);
+    this.#setDelay(entry, now, this.#ceiling(groupSlot, slot, maxDelayMs));
     entries.set(slot, entry);
   }
 
@@ -86,13 +95,18 @@ export class FailureThrottle {
       return;
     }
     entry.failedAt = entry.previousFailedAt;
-    this.#setDelay(entry, entry.failedAt, maxDelayMs);
+    this.#setDelay(entry, entry.failedAt, this.#ceiling(found.groupSlot, found.slot, maxDelayMs));
   }
 
   /** Forgets the failures recorded for one key, e.g. after a success. */
   clear(group: string, key = '', now = Date.now()): void {
     const found = this.#find(group, key, now);
     if (found) this.#delete(found);
+  }
+
+  #ceiling(groupSlot: string, slot: string, maxDelayMs: number): number {
+    const shared = groupSlot === OVERFLOW_GROUP || slot === OVERFLOW_KEY;
+    return shared ? Math.min(maxDelayMs, this.options.sharedMaxDelayMs ?? Infinity) : maxDelayMs;
   }
 
   /** The delay and expiry that follow from `entry.failures`, counted from `at`. */
@@ -126,9 +140,9 @@ export class FailureThrottle {
   /** The group an attempt is tracked in: its own, or the shared one once too many are tracked. */
   #groupSlot(group: string, now: number): string {
     const max = this.options.maxGroups;
-    if (max === undefined || this.#groups.has(group) || this.#groups.size < max) return group;
+    if (max === undefined || this.#groups.has(group) || this.#groups.size < max - 1) return group;
     this.#expire(now);
-    return this.#groups.size < max ? group : OVERFLOW_GROUP;
+    return this.#groups.size < max - 1 ? group : OVERFLOW_GROUP;
   }
 
   /** The key an attempt is tracked under: its own, or the shared one once the group is full. */
@@ -170,10 +184,11 @@ const SIGN_IN_DELAYS = { baseDelayMs: 1_000, maxDelayMs: 15 * 60_000, forgetAfte
 const USERNAMES_PER_ADDRESS = 32;
 const TRACKED_ADDRESSES = 10_000;
 /**
- * While no proxy is trusted, every client behind one looks like the proxy's
- * address, so an address-wide delay must never hold anyone out for long.
+ * The longest delay on anything many clients share: every client behind a
+ * proxy that is not trusted, addresses beyond the tracked bound, and
+ * usernames beyond an address's bound. It must never hold anyone out for long.
  */
-export const UNTRUSTED_ADDRESS_MAX_DELAY_MS = 30_000;
+export const SHORT_MAX_DELAY_MS = 30_000;
 
 /**
  * Sign-in throttling. Failures are tracked per client address and username,
@@ -194,18 +209,26 @@ export class SignInThrottle {
   constructor(
     limits: SignInLimits,
     private readonly proxyTrusted: () => boolean,
+    trackedAddresses = TRACKED_ADDRESSES,
   ) {
     this.#pairs = new FailureThrottle({
       ...SIGN_IN_DELAYS,
       freeFailures: limits.perUsername,
       maxKeysPerGroup: USERNAMES_PER_ADDRESS,
-      maxGroups: TRACKED_ADDRESSES,
+      maxGroups: trackedAddresses,
+      sharedMaxDelayMs: SHORT_MAX_DELAY_MS,
     });
     this.#addresses = new FailureThrottle({
       ...SIGN_IN_DELAYS,
       freeFailures: limits.perAddress,
-      maxGroups: TRACKED_ADDRESSES,
+      maxGroups: trackedAddresses,
+      sharedMaxDelayMs: SHORT_MAX_DELAY_MS,
     });
+  }
+
+  /** How many client addresses are tracked right now, including the shared one. */
+  get trackedAddresses(): number {
+    return Math.max(this.#pairs.trackedGroups, this.#addresses.trackedGroups);
   }
 
   /** Milliseconds to wait, or 0 when the attempt may go ahead, in which case it is now counted. */
@@ -227,6 +250,6 @@ export class SignInThrottle {
   }
 
   #addressMaxDelayMs(): number {
-    return this.proxyTrusted() ? Infinity : UNTRUSTED_ADDRESS_MAX_DELAY_MS;
+    return this.proxyTrusted() ? Infinity : SHORT_MAX_DELAY_MS;
   }
 }

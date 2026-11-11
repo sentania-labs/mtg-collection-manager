@@ -1,9 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import {
-  FailureThrottle,
-  SignInThrottle,
-  UNTRUSTED_ADDRESS_MAX_DELAY_MS,
-} from './failure-throttle.js';
+import { FailureThrottle, SHORT_MAX_DELAY_MS, SignInThrottle } from './failure-throttle.js';
 
 const options = {
   freeFailures: 2,
@@ -122,7 +118,7 @@ describe('FailureThrottle', () => {
   });
 
   it('never drops a live group to make room: groups past the cap share one', () => {
-    const throttle = new FailureThrottle({ ...options, freeFailures: 1, maxGroups: 2 });
+    const throttle = new FailureThrottle({ ...options, freeFailures: 1, maxGroups: 3 });
     for (const group of ['g1', 'g2']) {
       throttle.recordFailure(group, '', 0);
       throttle.recordFailure(group, '', 0);
@@ -134,6 +130,30 @@ describe('FailureThrottle', () => {
 
     expect(throttle.retryAfterMs('g1', '', 0)).toBe(1_000);
     expect(throttle.retryAfterMs('g2', '', 0)).toBe(1_000);
+  });
+
+  it('holds the shared key slot to its short ceiling while tracked keys keep the long one', () => {
+    const throttle = new FailureThrottle({
+      ...options,
+      freeFailures: 1,
+      maxDelayMs: 900_000,
+      maxKeysPerGroup: 1,
+      sharedMaxDelayMs: 5_000,
+    });
+    const delays = (key: string, failures: number) => {
+      let now = 0;
+      let longest = 0;
+      for (let n = 0; n < failures; n += 1) {
+        const wait = throttle.retryAfterMs('g', key, now);
+        now += wait;
+        longest = Math.max(longest, wait);
+        throttle.recordFailure('g', key, now);
+      }
+      return longest;
+    };
+    // 'a' takes the only key; everything else shares the other slot.
+    expect(delays('a', 12)).toBeGreaterThan(5_000);
+    expect(delays('b', 12)).toBe(5_000);
   });
 });
 
@@ -214,12 +234,12 @@ describe('SignInThrottle', () => {
 
   it('never holds an address out for long while no proxy is trusted', () => {
     const throttle = new SignInThrottle({ perUsername: 1_000, perAddress: 2 }, () => false);
-    expect(longestAddressDelay(throttle, 60)).toBe(UNTRUSTED_ADDRESS_MAX_DELAY_MS);
+    expect(longestAddressDelay(throttle, 60)).toBe(SHORT_MAX_DELAY_MS);
   });
 
   it('lets the address delay grow to its full ceiling once a proxy is trusted', () => {
     const throttle = new SignInThrottle({ perUsername: 1_000, perAddress: 2 }, () => true);
-    expect(longestAddressDelay(throttle, 60)).toBeGreaterThan(UNTRUSTED_ADDRESS_MAX_DELAY_MS);
+    expect(longestAddressDelay(throttle, 60)).toBeGreaterThan(SHORT_MAX_DELAY_MS);
   });
 
   it('keeps the longer ceiling on one username from one address, trusted or not', () => {
@@ -231,7 +251,7 @@ describe('SignInThrottle', () => {
       longest = Math.max(longest, wait);
       now += wait;
     }
-    expect(longest).toBeGreaterThan(UNTRUSTED_ADDRESS_MAX_DELAY_MS);
+    expect(longest).toBeGreaterThan(SHORT_MAX_DELAY_MS);
   });
 
   it('gives back the delay of a successful attempt, even far above the free level', () => {
@@ -244,5 +264,42 @@ describe('SignInThrottle', () => {
     expect(throttle.attempt(address, 'u', 3_000)).toBe(0); // fifth: 4 s, until 7 s
     throttle.succeeded(address, 'u', 3_000);
     expect(throttle.attempt(address, 'u', 3_000)).toBe(0);
+  });
+
+  describe('with more addresses than it will track', () => {
+    const bound = 5;
+    const crowded = (limits = { perUsername: 2, perAddress: 3 }) => {
+      const throttle = new SignInThrottle(limits, () => true, bound);
+      // Fills the individually tracked addresses; the rest are untracked.
+      for (let n = 0; n < bound * 2; n += 1) throttle.attempt(`198.51.100.${n}`, 'admin', 0);
+      return throttle;
+    };
+
+    it('never tracks more addresses than the bound', () => {
+      const throttle = crowded();
+      for (let n = 0; n < 500; n += 1) throttle.attempt(`203.0.113.${n % 250}x${n}`, 'admin', 0);
+      expect(throttle.trackedAddresses).toBeLessThanOrEqual(bound);
+    });
+
+    it('never delays another untracked address for long, however many fail against one username', () => {
+      const throttle = crowded();
+      let now = 0;
+      let longest = 0;
+      for (let n = 0; n < 400; n += 1) {
+        const wait = throttle.attempt(`203.0.113.${n}`, 'admin', now);
+        longest = Math.max(longest, wait);
+        now += wait;
+      }
+      expect(longest).toBeGreaterThan(0);
+      expect(longest).toBeLessThanOrEqual(SHORT_MAX_DELAY_MS);
+      expect(throttle.attempt('192.0.2.1', 'admin', now)).toBeLessThanOrEqual(SHORT_MAX_DELAY_MS);
+    });
+
+    it('leaves an individually tracked address alone', () => {
+      const throttle = crowded();
+      for (let n = 0; n < 50; n += 1) throttle.attempt(`203.0.113.${n}`, 'admin', 0);
+      expect(throttle.attempt('198.51.100.0', 'admin', 0)).toBe(0);
+      expect(throttle.attempt('198.51.100.0', 'someone', 0)).toBe(0);
+    });
   });
 });

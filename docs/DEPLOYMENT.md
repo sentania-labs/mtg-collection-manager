@@ -153,8 +153,11 @@ fifteen minutes. Set `TRUSTED_PROXY_HOPS` when a proxy is in front.
 
 Counts are held in memory, forgotten fifteen minutes after the last delay
 ends, and reset when the server restarts. At most 10,000 client addresses are
-tracked at once; beyond that, new addresses share one count rather than
-displacing the ones already being slowed.
+tracked at once, and at most 32 usernames per address. Beyond that, newcomers
+share one count rather than displacing the ones already being slowed. Because
+many different clients can share it, the delay on that shared count never
+exceeds 30 seconds, trusted proxy or not: guessing through it is still slowed,
+and a flood of addresses cannot hold the administrator out for long.
 
 ## Database role
 

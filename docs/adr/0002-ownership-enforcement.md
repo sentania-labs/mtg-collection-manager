@@ -151,7 +151,8 @@ the mistakes these tests exist to catch.
   the server directly while hops are trusted can still forge its address.
   Memory is bounded by time, by a cap on usernames per address and by a cap on
   tracked addresses, never by dropping live counts: past a cap, newcomers share
-  one count.
+  one count, whose delay never exceeds 30 seconds, so a flood of distinct
+  addresses cannot lock the administrator out.
 
 ## Adding an owner-scoped table
 
