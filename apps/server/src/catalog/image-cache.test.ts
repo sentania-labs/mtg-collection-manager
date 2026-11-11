@@ -107,6 +107,39 @@ describe('ImageCache', () => {
     expect(await restarted.stats()).toMatchObject({ files: 1, bytes: 10 * KB });
   });
 
+  it('treats an id as the same printing however its letters are cased', async () => {
+    const lower = key(1, { printingId: 'abcdef01-0000-4000-8000-00000000000a' });
+    const upper = { ...lower, printingId: lower.printingId.toUpperCase() };
+    const first = await cache.get(upper);
+    const second = await cache.get(lower);
+    expect(host.requests).toHaveLength(1);
+    expect(second.etag).toBe(first.etag);
+
+    // One file, in a lower-case directory, and the cache knows it is there:
+    // it is counted against the limit and removed when the cache is cleared.
+    expect(await readdir(dir)).toEqual(['ab']);
+    expect(await filesIn(dir)).toHaveLength(1);
+    expect(await cache.stats()).toMatchObject({ files: 1, bytes: 10 * KB });
+    expect(await cache.clear()).toEqual({ files: 1, bytes: 10 * KB });
+    expect(await readdir(dir)).toEqual([]);
+  });
+
+  it('counts and evicts images that were asked for by an upper-case id', async () => {
+    maxBytes = 30 * KB;
+    for (let n = 1; n <= 5; n += 1) {
+      await cache.get(key(n, { printingId: `AB00000${n}-0000-4000-8000-000000000000` }));
+    }
+    await settle();
+    // Everything on disk is in lower-case directories the cache knows about,
+    // so what it counts is what is there, and it has been trimmed.
+    const stats = await cache.stats();
+    const onDisk = await filesIn(dir);
+    expect(await readdir(dir)).toEqual(['ab']);
+    expect(onDisk).toHaveLength(stats.files);
+    expect(stats.bytes).toBe(onDisk.length * 10 * KB);
+    expect(onDisk.length).toBeLessThan(5);
+  });
+
   it('keeps sizes and faces apart', async () => {
     await cache.get(key(1));
     await cache.get(

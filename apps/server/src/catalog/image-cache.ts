@@ -88,7 +88,12 @@ export class ImageCache {
   }
 
   /** The image, from disk if it is there and from Scryfall if it is not. */
-  async get(key: ImageKey): Promise<CachedImage> {
+  async get(requested: ImageKey): Promise<CachedImage> {
+    // An id is the same printing however its letters are cased, and the
+    // directories and file names this cache makes are always lower case.
+    // Otherwise "AB..." would get a directory of its own that the size count,
+    // eviction and clearing, which only know lower-case names, never see.
+    const key = { ...requested, printingId: requested.printingId.toLowerCase() };
     const file = this.#fileFor(key);
     const cached = await this.#read(file);
     if (cached) return cached;
@@ -300,20 +305,24 @@ export class ImageCache {
     this.#evicting = true;
     try {
       const target = this.#options.maxBytes() * EVICT_TO_SHARE;
+      // The running count is adjusted for each file removed, never replaced
+      // by a total taken from the scan: an image stored while this runs is
+      // already in the count and must stay in it.
+      const usage = await this.#measure();
       const files = (await this.#scan()).sort((a, b) => a.mtimeMs - b.mtimeMs);
-      let bytes = files.reduce((total, file) => total + file.size, 0);
-      let count = files.length;
       let removed = 0;
       for (const file of files) {
-        if (bytes <= target) break;
+        if (usage.bytes <= target) break;
         await rm(file.path, { force: true });
-        bytes -= file.size;
-        count -= 1;
+        usage.bytes -= file.size;
+        usage.files -= 1;
         removed += 1;
       }
-      this.#usage = Promise.resolve({ files: count, bytes });
       if (removed > 0) {
-        this.#options.log.info({ removed, bytes }, 'catalog: image cache trimmed to its limit');
+        this.#options.log.info(
+          { removed, bytes: usage.bytes },
+          'catalog: image cache trimmed to its limit',
+        );
       }
     } catch (error) {
       this.#options.log.warn({ err: error }, 'catalog: image cache could not be trimmed');

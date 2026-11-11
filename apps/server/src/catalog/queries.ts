@@ -1,4 +1,9 @@
-import { foldCardName, type ImageSize, type LegalityStatus } from '@arcana/domain';
+import {
+  foldCardName,
+  LEGALITY_STATUSES,
+  type ImageSize,
+  type LegalityStatus,
+} from '@arcana/domain';
 import { sql, type Kysely, type RawBuilder } from 'kysely';
 import type { ActorScope } from '../db/runtime.js';
 import type {
@@ -176,6 +181,18 @@ const PRINTING_ORDER = sql`
            NULLIF(regexp_replace(p.collector_number, '\\D', '', 'g'), '')::numeric NULLS LAST,
            p.collector_number, p.printing_id`;
 
+/**
+ * What a format says about a card, as one of the statuses the API promises.
+ * The catalog normalises statuses when it loads them, but what is stored is
+ * still data from outside: a status this version does not know, or none at
+ * all, is reported as not_legal instead of failing the whole response.
+ */
+function knownStatus(status: unknown): LegalityStatus {
+  return (LEGALITY_STATUSES as readonly unknown[]).includes(status)
+    ? (status as LegalityStatus)
+    : 'not_legal';
+}
+
 function toSummary(row: CardRow): CardSummary {
   return {
     oracleId: row.oracle_id,
@@ -284,6 +301,12 @@ export async function searchCards(db: Db, search: CardSearch): Promise<CardSearc
        LIMIT ${search.limit + 1} OFFSET ${search.offset}`.execute(db);
   };
 
+  const anyCard = async (match: RawBuilder<unknown>) => {
+    const where = sql.join([...filters, match], sql` AND `);
+    const found = await sql`SELECT 1 FROM oracle_card o WHERE ${where} LIMIT 1`.execute(db);
+    return found.rows.length > 0;
+  };
+
   let fuzzy = false;
   let rows: CardRow[];
   if (name === undefined) {
@@ -301,8 +324,14 @@ export async function searchCards(db: Db, search: CardSearch): Promise<CardSearc
         sql`${exactness}, o.extra, length(o.name_search), o.name, o.oracle_id`,
       )
     ).rows;
-    if (rows.length === 0 && search.offset === 0 && name.length >= 3) {
-      // Nothing contains what was typed. Offer the names that are nearest to it.
+    // Nearest names are offered when no name contains what was typed, on
+    // every page alike. An empty page past the first only means that if some
+    // name does contain it: this page is then simply beyond the last one.
+    const nothingContains =
+      rows.length === 0 &&
+      name.length >= 3 &&
+      (search.offset === 0 || !(await anyCard(sql`o.name_search LIKE ${`%${name}%`}`)));
+    if (nothingContains) {
       rows = (
         await run(
           sql`(o.name_search % ${name} OR ${name} <% o.name_search)`,
@@ -342,7 +371,9 @@ export async function getCard(db: Db, oracleId: string): Promise<CardDetail | un
     ...toSummary(row),
     oracleText: row.oracle_text,
     faces: row.faces,
-    legalities: row.legalities,
+    legalities: Object.fromEntries(
+      Object.entries(row.legalities).map(([format, status]) => [format, knownStatus(status)]),
+    ),
     withdrawn: row.withdrawn_at !== null,
   };
 }
@@ -472,7 +503,7 @@ export async function checkLegality(
     cards: result.rows.map((row) => ({
       oracleId: row.oracle_id,
       name: row.name,
-      status: row.status ?? 'not_legal',
+      status: knownStatus(row.status),
     })),
     unknown: wanted.filter((oracleId) => !found.has(oracleId)),
   };

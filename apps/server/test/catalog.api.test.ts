@@ -218,6 +218,33 @@ describe('catalog API', () => {
       expect(typo.cards[0]?.name).toBe('Black Lotus');
     });
 
+    it('pages through the nearest names the same way as any other result', async () => {
+      // "forse of" is in no name, and is near more than one of the Force cards.
+      const all = await search('q=forse+of&limit=50');
+      expect(all.fuzzy).toBe(true);
+      expect(all.cards.length).toBeGreaterThanOrEqual(2);
+
+      const first = await search('q=forse+of&limit=1');
+      expect(first).toMatchObject({ fuzzy: true, hasMore: true });
+      expect(first.cards).toHaveLength(1);
+      // The second page is the next nearest name, not an empty page.
+      const second = await search('q=forse+of&limit=1&offset=1');
+      expect(second.fuzzy).toBe(true);
+      expect([...first.cards, ...second.cards].map((card) => card.name)).toEqual(
+        all.cards.slice(0, 2).map((card) => card.name),
+      );
+      // And past the last of them, an empty page.
+      const beyond = await search(`q=forse+of&limit=1&offset=${all.cards.length}`);
+      expect(beyond).toEqual({ cards: [], hasMore: false, fuzzy: false });
+
+      // A page beyond the end of an ordinary result is empty, not a guess.
+      expect(await search('q=force+of&offset=10')).toEqual({
+        cards: [],
+        hasMore: false,
+        fuzzy: false,
+      });
+    });
+
     it('finds nothing for something that is not near any name', async () => {
       expect(await search('q=zzzzqqqq')).toEqual({ cards: [], hasMore: false, fuzzy: false });
       expect(await search('q=%21%21%21')).toEqual({ cards: [], hasMore: false, fuzzy: false });
@@ -462,6 +489,42 @@ describe('catalog API', () => {
         oracleIds: [oracleId('Black Lotus')],
       });
       expect(vintage.json<{ cards: { status: string }[] }>().cards[0]?.status).toBe('restricted');
+    });
+
+    it('reports a status it does not know as not_legal instead of failing', async () => {
+      const silence = oracleId('Stony Silence');
+      const store = (status: string) =>
+        t.database.asOwner((client) =>
+          client.query(
+            `UPDATE oracle_card SET legalities = jsonb_set(legalities, '{legacy}', to_jsonb($2::text))
+              WHERE oracle_id = $1`,
+            [silence, status],
+          ),
+        );
+      // As if a later Scryfall status had reached the table.
+      await store('suspended');
+      try {
+        const card = await user.request('GET', `/catalog/cards/${silence}`);
+        expect(card.statusCode, card.body).toBe(200);
+        expect(card.json<{ card: CardDetail }>().card.legalities).toMatchObject({
+          legacy: 'not_legal',
+          vintage: 'legal',
+        });
+
+        const checked = await user.request('POST', '/catalog/legality', {
+          format: 'legacy',
+          oracleIds: [silence],
+        });
+        expect(checked.statusCode, checked.body).toBe(200);
+        expect(checked.json<{ cards: { status: string }[] }>().cards).toMatchObject([
+          { status: 'not_legal' },
+        ]);
+        // Not playable, so the format filter leaves it out.
+        expect(await names('q=stony+silence&format=legacy')).toEqual([]);
+      } finally {
+        await store('legal');
+      }
+      expect(await names('q=stony+silence&format=legacy')).toEqual(['Stony Silence']);
     });
 
     it('answers 404 for a format the catalog does not have', async () => {
