@@ -52,6 +52,16 @@ describe('mapScryfallCard, on real Scryfall card objects', () => {
     expect(new Set(forces.map((card) => card.printing.set_code)).size).toBeGreaterThan(10);
   });
 
+  it('stores a legality status it does not know as not_legal', () => {
+    const card = find((c) => c.name === 'Force of Will' && c.set === 'all');
+    const legalities = { ...(card.legalities as Record<string, string>), legacy: 'suspended' };
+    const mapped = map({ ...card, legalities });
+    expect(mapped.oracle.legalities.legacy).toBe('not_legal');
+    expect(mapped.oracle.legalities.vintage).toBe(
+      (card.legalities as Record<string, string>).vintage,
+    );
+  });
+
   it('reads an ordinary card', () => {
     const card = map(find((c) => c.name === 'Force of Will' && c.set === 'all'));
     expect(card.oracle).toMatchObject({

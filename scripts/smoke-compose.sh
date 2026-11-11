@@ -250,4 +250,10 @@ fi
 compose exec --no-TTY app sh -c \
   'touch "$IMAGE_CACHE_DIR/.writable" && rm "$IMAGE_CACHE_DIR/.writable"'
 
+step "the built image's image cache path is the one the volume and the chart use"
+cache_dir=/var/cache/arcana/images
+test "$(compose exec --no-TTY app printenv IMAGE_CACHE_DIR | tr --delete '\r\n')" = "${cache_dir}"
+test "$(docker inspect --format '{{range .Mounts}}{{if eq .Destination "'"${cache_dir}"'"}}{{.Type}}{{end}}{{end}}' \
+  "$(compose ps --quiet app)")" = "volume"
+
 printf '\nsmoke test passed\n'

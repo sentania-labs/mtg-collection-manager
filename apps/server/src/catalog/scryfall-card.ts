@@ -1,4 +1,4 @@
-import { foldCardName } from '@arcana/domain';
+import { foldCardName, LEGALITY_STATUSES, type LegalityStatus } from '@arcana/domain';
 import { z } from 'zod';
 import type { FaceImages, OracleFace, PrintingFace } from '../db/schema.js';
 
@@ -93,7 +93,7 @@ export interface OracleRow {
   color_identity: string[];
   oracle_text: string | null;
   layout: string;
-  legalities: Record<string, string>;
+  legalities: Record<string, LegalityStatus>;
   faces: OracleFace[];
 }
 
@@ -221,9 +221,20 @@ function oracleRow(card: ScryfallCard, faces: ScryfallFace[], oracleId: string):
         '\n//\n',
       ),
     layout: card.layout,
-    legalities: card.legalities,
+    legalities: knownLegalities(card.legalities),
     faces: faces.length > 0 ? faces.map(oracleFace) : [oracleFace(card)],
   };
+}
+
+/** A status this catalog does not know is stored as not_legal, so what is stored always satisfies the API. */
+function knownLegalities(raw: Record<string, string>): Record<string, LegalityStatus> {
+  const known = new Set<string>(LEGALITY_STATUSES);
+  return Object.fromEntries(
+    Object.entries(raw).map(([format, status]) => [
+      format,
+      known.has(status) ? (status as LegalityStatus) : 'not_legal',
+    ]),
+  );
 }
 
 /** The Oracle row for a reversible card, whose identity is on its faces. */
@@ -239,7 +250,7 @@ function oracleRowFromFace(card: ScryfallCard, face: ScryfallFace, oracleId: str
     color_identity: card.color_identity,
     oracle_text: orNull(face.oracle_text),
     layout: orNull(face.layout) ?? 'normal',
-    legalities: card.legalities,
+    legalities: knownLegalities(card.legalities),
     faces: [oracleFace(face)],
   };
 }

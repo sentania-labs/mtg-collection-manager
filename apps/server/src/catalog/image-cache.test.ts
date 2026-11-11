@@ -1,4 +1,4 @@
-import { mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readdir, rm, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pino } from 'pino';
@@ -166,6 +166,17 @@ describe('ImageCache', () => {
     await cache.get(key(1));
     expect(host.requests).toHaveLength(3);
     expect(await cache.stats()).toMatchObject({ files: 1 });
+  });
+
+  it('leaves what is not its own in the directory alone, and does not count it', async () => {
+    await mkdir(join(dir, 'lost+found'));
+    await writeFile(join(dir, 'lost+found', 'keep'), 'not an image');
+    await writeFile(join(dir, 'README'), 'not an image');
+    await cache.get(key(1));
+    expect(await cache.stats()).toMatchObject({ files: 1, bytes: 10 * KB });
+    expect(await cache.clear()).toEqual({ files: 1, bytes: 10 * KB });
+    expect((await readdir(dir)).sort()).toEqual(['README', 'lost+found']);
+    expect(await readdir(join(dir, 'lost+found'))).toEqual(['keep']);
   });
 
   it('does not ask Scryfall again straight after a failure', async () => {

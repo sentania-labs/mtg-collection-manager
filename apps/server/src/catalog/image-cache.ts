@@ -65,6 +65,8 @@ const FAILURE_BACKOFF_MS = 60_000;
 const RATE_LIMIT_BACKOFF_MS = 60_000;
 /** A viewed image has its timestamp refreshed at most this often. */
 const TOUCH_INTERVAL_MS = 24 * 60 * 60 * 1000;
+/** The cache keeps images in directories named for the first two hex digits of the printing id. */
+const SHARD_NAME = /^[0-9a-f]{2}$/;
 /** Eviction stops once the cache is this far under its limit. */
 const EVICT_TO_SHARE = 0.9;
 
@@ -107,16 +109,14 @@ export class ImageCache {
   async clear(): Promise<{ files: number; bytes: number }> {
     const before = await this.#measure();
     // The directory itself stays: it is usually where a volume is mounted.
-    let shards: string[] = [];
-    try {
-      shards = await readdir(this.#options.dir);
-    } catch {
-      // Nothing has been cached yet.
+    for (const shard of await this.#shards()) {
+      try {
+        await rm(join(this.#options.dir, shard), { recursive: true, force: true });
+      } catch (error) {
+        this.#options.log.warn({ err: error, shard }, 'catalog: image cache directory not removed');
+      }
     }
-    for (const shard of shards) {
-      await rm(join(this.#options.dir, shard), { recursive: true, force: true });
-    }
-    this.#usage = Promise.resolve({ files: 0, bytes: 0 });
+    this.#usage = undefined;
     return { ...before };
   }
 
@@ -252,6 +252,15 @@ export class ImageCache {
     if (usage.bytes > this.#options.maxBytes()) void this.#evict();
   }
 
+  /** The directories this cache made. Anything else in the directory is not the cache's. */
+  async #shards(): Promise<string[]> {
+    try {
+      return (await readdir(this.#options.dir)).filter((name) => SHARD_NAME.test(name));
+    } catch {
+      return [];
+    }
+  }
+
   /** Counts what is on disk, once. */
   #measure(): Promise<{ files: number; bytes: number }> {
     this.#usage ??= this.#scan().then((files) => ({
@@ -263,13 +272,7 @@ export class ImageCache {
 
   async #scan(): Promise<{ path: string; size: number; mtimeMs: number }[]> {
     const files: { path: string; size: number; mtimeMs: number }[] = [];
-    let shards: string[];
-    try {
-      shards = await readdir(this.#options.dir);
-    } catch {
-      return files;
-    }
-    for (const shard of shards) {
+    for (const shard of await this.#shards()) {
       const dir = join(this.#options.dir, shard);
       let names: string[];
       try {

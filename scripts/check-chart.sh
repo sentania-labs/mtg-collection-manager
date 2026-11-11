@@ -84,13 +84,12 @@ if render "${secrets[@]}" "${external_db[@]}" | grep --quiet '^kind: PersistentV
   exit 1
 fi
 
-step "the server always has somewhere to keep card images, at the path the image expects"
+step "the server always has somewhere to keep card images, at the path the image sets (checked against the built image by smoke:compose)"
 for shape in "" "${persistent_cache[*]}"; do
   # shellcheck disable=SC2086 # the shape is a list of --set arguments
   render "${secrets[@]}" "${external_db[@]}" ${shape} --show-only templates/deployment.yaml |
-    grep --quiet 'mountPath: /var/cache/arcana/images'
+    grep --quiet --extended-regexp '^ +mountPath: /var/cache/arcana/images$'
 done
-grep --quiet 'IMAGE_CACHE_DIR=/var/cache/arcana/images' "${root}/Dockerfile"
 
 step "the worker runs the same image as the server, with only the two variables it needs"
 image_of() {

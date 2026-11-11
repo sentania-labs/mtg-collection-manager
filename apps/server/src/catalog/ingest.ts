@@ -197,7 +197,7 @@ async function upsert(client: pg.ClientBase, statement: string, rows: unknown[])
   };
 }
 
-/** Strictest first. A status the catalog has not seen before ranks with not_legal. */
+/** Strictest first. */
 const LEGALITY_RANK: Record<string, number> = { banned: 3, restricted: 2, legal: 1, not_legal: 0 };
 
 /**
