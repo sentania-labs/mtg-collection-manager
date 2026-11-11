@@ -1,0 +1,181 @@
+# Deploying Arcana
+
+One container image, and PostgreSQL 16 or later. Nothing else.
+
+Images are not published yet; that comes with the first release. Until then
+the Compose file builds the image from this repository.
+
+## What you must supply
+
+There are no built-in passwords or keys. The server refuses to start without
+these, and says which one is missing.
+
+| Variable | What it is |
+|---|---|
+| `DATABASE_URL` | `postgres://` connection URL. See [Database role](#database-role) |
+| `APP_SECRET` | At least 32 characters. Keys sign-in sessions. Changing it signs everyone out. Generate with `openssl rand -hex 32` |
+| `ADMIN_USERNAME` | The first administrator. Read once, on the first start |
+| `ADMIN_PASSWORD` | At least 12 characters. Read once, on the first start |
+
+These four are the only environment variables the server reads. Once an
+administrator exists, `ADMIN_USERNAME` and `ADMIN_PASSWORD` are never read
+again and can be removed.
+
+Everything else is a setting an administrator changes while the server runs,
+through `GET` and `PUT /api/v1/admin/settings`:
+
+| Setting | Default | |
+|---|---|---|
+| `session.lifetime_hours` | 720 | How long a sign-in lasts |
+| `log.level` | `info` | `debug`, `info`, `warn` or `error` |
+
+## Docker Compose
+
+```sh
+cp .env.example .env      # then fill it in
+docker compose up -d --build
+curl http://127.0.0.1:8080/readyz
+```
+
+`.env` is ignored by git. The stack is the server plus its own PostgreSQL with
+a named volume. To use an existing database instead, remove the `db` service
+and set `DATABASE_URL` on `app` directly.
+
+Back up with `docker compose exec db pg_dump --username arcana arcana`. See
+[Backup and restore](#backup-and-restore) before relying on it.
+
+## Helm
+
+The chart is in `deploy/helm/arcana`.
+
+With an existing database, letting the chart create the Secret:
+
+```sh
+helm install arcana deploy/helm/arcana \
+  --set database.url='postgres://arcana:PASSWORD@postgres.example:5432/arcana' \
+  --set secret.appSecret="$(openssl rand -hex 32)" \
+  --set secret.adminUsername=admin \
+  --set secret.adminPassword='a long passphrase'
+```
+
+With GitOps, keep secrets out of the values: create a Secret yourself holding
+`DATABASE_URL`, `APP_SECRET`, `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and set
+`secret.existingSecret` to its name.
+
+For a trial, `postgresql.enabled=true` adds a single PostgreSQL instance with
+a persistent volume. Set `postgresql.password` (letters and digits), or add
+`POSTGRES_PASSWORD` to your existing Secret along with a matching
+`DATABASE_URL` pointing at the service the chart names `<fullname>-postgresql`. It has no
+replication and no backups.
+
+`values.yaml` documents every value. An install without the required secrets
+fails with a message naming what is missing.
+
+The chart has been linted, rendered and schema-checked. It has not yet been
+run on a cluster.
+
+## Behind a reverse proxy
+
+Arcana expects to sit behind a reverse proxy or ingress that terminates TLS.
+It reads the public scheme, host and client address from the `X-Forwarded-*`
+headers, and uses them to mark the session cookie `Secure`, to reject
+cross-site requests, and to throttle sign-in attempts per client address.
+
+The proxy must pass the public host through, in `Host` or `X-Forwarded-Host`.
+If it does not, Arcana sees a browser at `https://arcana.example` talking to
+`127.0.0.1:8080`, takes it for a cross-site request, and answers every sign-in
+with 403. It should also overwrite `X-Forwarded-For` rather than append to
+whatever the client sent. For nginx:
+
+```nginx
+location / {
+    proxy_pass http://127.0.0.1:8080;
+    proxy_set_header Host              $host;
+    proxy_set_header X-Forwarded-Proto $scheme;
+    proxy_set_header X-Forwarded-For   $remote_addr;
+}
+```
+
+Do not expose the server port directly to an untrusted network. A client that
+reaches it directly can set those headers itself, which defeats the
+per-address sign-in limit. Sign-in attempts are also limited per username,
+which no header changes, so guessing one account's password stays slow either
+way. With Compose, `ARCANA_LISTEN=127.0.0.1:8080` keeps the port on the host
+for a proxy running there.
+
+## Database role
+
+The role in `DATABASE_URL` runs the migrations and owns the tables. It needs
+to:
+
+- own the database (or have `CREATE` on its `public` schema), and
+- be able to create a role (`CREATEROLE`), because the first migration creates
+  `arcana_app`, the unprivileged role every request runs as.
+
+It does not need to be a superuser, and is better not one. For example:
+
+```sql
+CREATE ROLE arcana LOGIN CREATEROLE PASSWORD '...';
+CREATE DATABASE arcana OWNER arcana;
+```
+
+If you would rather not grant `CREATEROLE`, create the application role
+yourself first:
+
+```sql
+CREATE ROLE arcana_app NOLOGIN;
+GRANT arcana_app TO arcana WITH SET TRUE, INHERIT FALSE;
+```
+
+Why there are two roles is in [ADR 0002](./adr/0002-ownership-enforcement.md).
+
+`arcana_app` is one name for the whole PostgreSQL server. A second Arcana
+installation on the same server, with its own login role, finds the role
+already there and cannot grant it to itself; its first start stops with a
+message giving the `GRANT` to run as a superuser. The two installations still
+cannot read each other's data (ADR 0002 says why).
+
+## Backup and restore
+
+`pg_dump` of the Arcana database is a complete backup of the data. It does not
+include roles, which belong to the server, not the database. Before restoring
+onto a new server, create both roles there first:
+
+```sql
+CREATE ROLE arcana LOGIN CREATEROLE PASSWORD '...';
+CREATE ROLE arcana_app NOLOGIN;
+GRANT arcana_app TO arcana WITH SET TRUE, INHERIT FALSE;
+CREATE DATABASE arcana OWNER arcana;
+```
+
+Then restore as `arcana`, so it owns the tables. Keep `APP_SECRET` with the
+backup: sessions are keyed with it.
+
+## Starting, health, and logs
+
+On every start the server takes a lock, applies any pending migrations,
+creates the first administrator if there is none, and then listens on port
+8080. Two instances starting together take turns.
+
+- `GET /healthz`: the process is alive. Touches nothing else.
+- `GET /readyz`: the database is reachable and its schema is the one this
+  version expects.
+
+Logs are one JSON object per line on standard output. Each request carries a
+`reqId`; requests from a signed-in account carry `userId`. Passwords, cookies
+and tokens are never logged.
+
+## Migrations by hand
+
+The server migrates itself at startup. The same image can also be run as a
+command:
+
+```sh
+docker compose run --rm app migrate status
+```
+
+`migrate down --to <version> --yes` reverts migrations. Reverting drops tables
+and the data in them and cannot be undone, which is why it refuses to run
+without `--yes`. It is for development and for backing out a failed upgrade
+with a backup in hand. It leaves the `arcana_app` role in place, because roles
+are shared across the whole PostgreSQL server.

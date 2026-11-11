@@ -1,0 +1,95 @@
+# Arcana Helm chart values.
+#
+# There are no default passwords or keys anywhere in this file. An install
+# fails with a clear message until the required secrets are supplied, either
+# as values (the chart then creates a Secret) or as an existing Secret.
+
+image:
+  repository: ghcr.io/sentania-labs/arcana
+  # Follows the latest release by default. Deployments should pin an exact version.
+  tag: latest
+  pullPolicy: IfNotPresent
+
+imagePullSecrets: []
+nameOverride: ""
+fullnameOverride: ""
+
+# One server process is the supported shape for the first release: sign-in
+# throttling and the log level setting are held per process.
+replicaCount: 1
+
+secret:
+  # Name of a Secret you manage yourself. When set, the chart creates no Secret
+  # and the values below are ignored. It must hold these keys:
+  #   DATABASE_URL       postgres:// connection URL
+  #   APP_SECRET         at least 32 characters; keys sign-in sessions
+  #   ADMIN_USERNAME     first administrator; needed on the first start only
+  #   ADMIN_PASSWORD     at least 12 characters; needed on the first start only
+  #   POSTGRES_PASSWORD  only when postgresql.enabled is true
+  # Use this with GitOps tools so secrets stay out of the values file.
+  existingSecret: ""
+
+  # Otherwise supply the values and the chart creates the Secret.
+  # Generate with: openssl rand -hex 32
+  appSecret: ""
+  # The first administrator. Read once, on the first start. Safe to remove
+  # from the values after that.
+  adminUsername: ""
+  adminPassword: ""
+
+database:
+  # Connection URL for an existing PostgreSQL 16 or later, for example
+  # postgres://arcana:PASSWORD@postgres.example:5432/arcana
+  # The role needs to own the database and be allowed to create roles; see
+  # docs/DEPLOYMENT.md. Ignored when postgresql.enabled is true.
+  url: ""
+
+# A single bundled PostgreSQL instance, for trials and small installations.
+# No replication and no backups: use an external database for anything you
+# would mind losing, or back this one up yourself.
+postgresql:
+  enabled: false
+  image:
+    repository: postgres
+    tag: 17-alpine
+    pullPolicy: IfNotPresent
+  # Required when enabled, unless secret.existingSecret is set. Letters and
+  # digits only. Generate with: openssl rand -hex 24
+  password: ""
+  persistence:
+    size: 2Gi
+    # Empty uses the cluster's default storage class.
+    storageClass: ""
+  resources:
+    requests:
+      cpu: 50m
+      memory: 128Mi
+    limits:
+      memory: 512Mi
+
+service:
+  type: ClusterIP
+  port: 80
+
+ingress:
+  enabled: false
+  className: ""
+  annotations: {}
+  # Arcana reads the public scheme and host from X-Forwarded-* headers, so the
+  # ingress controller must set them (the common controllers do).
+  host: ""
+  tls:
+    # Name of a TLS Secret for the host. Empty serves the host without TLS here.
+    secretName: ""
+
+resources:
+  requests:
+    cpu: 50m
+    memory: 128Mi
+  limits:
+    memory: 512Mi
+
+podAnnotations: {}
+nodeSelector: {}
+tolerations: []
+affinity: {}

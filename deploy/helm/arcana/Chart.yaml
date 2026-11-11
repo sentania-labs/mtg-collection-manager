@@ -1,0 +1,7 @@
+apiVersion: v2
+name: arcana
+description: "Arcana, a self-hosted Magic: The Gathering collection manager and deck builder."
+type: application
+version: 0.1.0
+appVersion: "0.1.0"
+home: https://github.com/sentania-labs/mtg-collection-manager

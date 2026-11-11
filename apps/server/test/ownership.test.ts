@@ -1,0 +1,362 @@
+import { randomBytes } from 'node:crypto';
+import { sql } from 'kysely';
+import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import type { Actor, ActorScope } from '../src/db/runtime.js';
+import { listAuditEvents, recordAudit } from '../src/identity/audit.js';
+import {
+  createSession,
+  deleteOtherSessions,
+  deleteSession,
+  listSessions,
+  resolveSession,
+} from '../src/identity/sessions.js';
+import { readSettings, writeSetting } from '../src/identity/settings.js';
+import {
+  createUser,
+  getOwnPasswordHash,
+  getUser,
+  listUsers,
+  setPassword,
+  updateUserStanding,
+} from '../src/identity/users.js';
+import { startTestApp, type TestApp } from './support/app.js';
+import {
+  asForeignInstallation,
+  checkTableProtection,
+  probeOwnerIsolation,
+} from './support/rls-harness.js';
+
+/**
+ * Ownership is enforced in the database and in the data-access layer, not by
+ * the routes. These tests never go through HTTP: they call the repository
+ * functions, and raw SQL as the application role, as two different accounts.
+ */
+describe('ownership enforcement', () => {
+  let t: TestApp;
+  let admin: Actor;
+  let alice: Actor;
+  let bob: Actor;
+
+  const newSession = (scope: ActorScope) =>
+    createSession(scope, { tokenHash: randomBytes(32), lifetimeHours: 1, userAgent: 'test' });
+
+  beforeAll(async () => {
+    t = await startTestApp();
+    const adminRow = await t.database.asOwner((client) =>
+      client.query<{ id: string }>("SELECT id FROM app_user WHERE role = 'admin'"),
+    );
+    admin = { userId: adminRow.rows[0]?.id ?? '' };
+    alice = { userId: (await t.createUser('alice')).id };
+    bob = { userId: (await t.createUser('bob')).id };
+  });
+
+  afterAll(async () => {
+    await t.close();
+  });
+
+  describe('the application role', () => {
+    it('is what every runtime connection runs as', async () => {
+      expect(await t.db.currentRole()).toBe('arcana_app');
+      const inScope = await t.db.withActor(alice, (scope) =>
+        sql<{ role: string }>`SELECT current_user AS role`.execute(scope.trx),
+      );
+      expect(inScope.rows[0]?.role).toBe('arcana_app');
+    });
+
+    it('cannot change the schema or bypass row-level security', async () => {
+      await expect(
+        t.db.withActor(alice, (s) =>
+          sql`ALTER TABLE session DISABLE ROW LEVEL SECURITY`.execute(s.trx),
+        ),
+      ).rejects.toThrow(/must be owner/);
+      await expect(
+        t.db.withActor(alice, (s) => sql`DROP POLICY owner_isolation ON session`.execute(s.trx)),
+      ).rejects.toThrow(/must be owner/);
+      await expect(
+        t.db.withActor(alice, (s) => sql`CREATE TABLE loot (id int)`.execute(s.trx)),
+      ).rejects.toThrow(/permission denied/);
+      await expect(
+        t.db.withActor(alice, (s) => sql`TRUNCATE session`.execute(s.trx)),
+      ).rejects.toThrow(/permission denied/);
+    });
+
+    it('cannot write migration bookkeeping', async () => {
+      await expect(
+        t.db.withActor(alice, (s) => sql`DELETE FROM schema_migration`.execute(s.trx)),
+      ).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  describe('every table', () => {
+    it('is classified and protected the way its class requires', async () => {
+      await t.database.asOwner(checkTableProtection);
+    });
+  });
+
+  describe('owner-scoped tables', () => {
+    it('session: two accounts cannot read or write each other’s rows', async () => {
+      await t.database.asOwner((owner) =>
+        probeOwnerIsolation({
+          db: t.db,
+          owner,
+          table: 'session',
+          alice,
+          bob,
+          seed: async (scope) => (await newSession(scope)).id,
+          insertFor: (scope, ownerId) =>
+            sql`INSERT INTO session (owner_id, token_hash, expires_at)
+                VALUES (${ownerId}, ${randomBytes(32)}, now() + interval '1 hour')`.execute(
+              scope.trx,
+            ),
+        }),
+      );
+    });
+
+    it('the actor does not outlive its transaction', async () => {
+      await t.db.withActor(alice, newSession);
+      // Many more queries than the pool has connections, so every connection
+      // that just served Alice is reused without an actor.
+      const counts = await Promise.all(
+        Array.from({ length: 30 }, () =>
+          sql<{ n: string }>`SELECT count(*) AS n FROM session`.execute(t.db.global),
+        ),
+      );
+      expect(counts.map((c) => Number(c.rows[0]?.n))).toEqual(Array<number>(30).fill(0));
+    });
+
+    it('an actor id that is not a uuid is an error, not a wildcard', async () => {
+      await expect(
+        t.db.withActor({ userId: "' OR true --" }, (s) =>
+          sql`SELECT count(*) FROM session`.execute(s.trx),
+        ),
+      ).rejects.toThrow(/invalid input syntax for type uuid/);
+    });
+  });
+
+  describe('session repository', () => {
+    it('lists only the actor’s sessions', async () => {
+      const aliceSession = await t.db.withActor(alice, newSession);
+      const bobSession = await t.db.withActor(bob, newSession);
+      const aliceList = await t.db.withActor(alice, listSessions);
+      const bobList = await t.db.withActor(bob, listSessions);
+      expect(aliceList.map((s) => s.id)).toContain(aliceSession.id);
+      expect(aliceList.map((s) => s.id)).not.toContain(bobSession.id);
+      expect(bobList.map((s) => s.id)).toContain(bobSession.id);
+      expect(bobList.map((s) => s.id)).not.toContain(aliceSession.id);
+    });
+
+    it('will not delete another account’s session', async () => {
+      const aliceSession = await t.db.withActor(alice, newSession);
+      expect(await t.db.withActor(bob, (s) => deleteSession(s, aliceSession.id))).toBe(false);
+      await t.db.withActor(bob, (s) => deleteOtherSessions(s, aliceSession.id));
+      const stillThere = await t.db.withActor(alice, listSessions);
+      expect(stillThere.map((s) => s.id)).toContain(aliceSession.id);
+    });
+
+    it('will not resolve a token under another account’s identity', async () => {
+      const tokenHash = randomBytes(32);
+      await t.db.withActor(alice, (scope) =>
+        createSession(scope, { tokenHash, lifetimeHours: 1, userAgent: null }),
+      );
+      expect(await t.db.withActor(alice, (s) => resolveSession(s, tokenHash))).toBeDefined();
+      expect(await t.db.withActor(bob, (s) => resolveSession(s, tokenHash))).toBeUndefined();
+      expect(await t.db.withActor(admin, (s) => resolveSession(s, tokenHash))).toBeUndefined();
+    });
+
+    it('gives an administrator no view of other accounts’ sessions', async () => {
+      await t.db.withActor(alice, newSession);
+      const seen = await t.db.withActor(admin, (s) =>
+        sql<{ owner_id: string }>`SELECT owner_id FROM session`.execute(s.trx),
+      );
+      expect(seen.rows.every((row) => row.owner_id === admin.userId)).toBe(true);
+    });
+  });
+
+  describe('account directory', () => {
+    it('shows an ordinary account only itself', async () => {
+      const visible = await t.db.withActor(alice, listUsers);
+      expect(visible.map((u) => u.username)).toEqual(['alice']);
+      expect(await t.db.withActor(alice, (s) => getUser(s, bob.userId))).toBeUndefined();
+    });
+
+    it('shows an administrator every account', async () => {
+      const visible = await t.db.withActor(admin, listUsers);
+      expect(visible.map((u) => u.username)).toEqual(['admin', 'alice', 'bob']);
+    });
+
+    it('lets only an administrator create accounts', async () => {
+      await expect(
+        t.db.withActor(alice, (s) =>
+          createUser(s, { username: 'mallory', role: 'admin', passwordHash: 'x' }),
+        ),
+      ).rejects.toThrow(/row-level security/);
+    });
+
+    it('does not let an account make itself an administrator, rename itself, or re-enable itself', async () => {
+      for (const statement of [
+        sql`UPDATE app_user SET role = 'admin' WHERE id = ${alice.userId}`,
+        sql`UPDATE app_user SET username = 'root' WHERE id = ${alice.userId}`,
+        sql`UPDATE app_user SET disabled_at = now() WHERE id = ${alice.userId}`,
+      ]) {
+        await expect(t.db.withActor(alice, (s) => statement.execute(s.trx))).rejects.toThrow(
+          /only an administrator/,
+        );
+      }
+      await expect(
+        t.db.withActor(alice, (s) => updateUserStanding(s, alice.userId, { role: 'admin' })),
+      ).rejects.toThrow(/only an administrator/);
+    });
+
+    it('does not let an account change another account’s password', async () => {
+      const before = await t.database.asOwner((client) =>
+        client.query<{ password_hash: string }>(
+          'SELECT password_hash FROM app_user WHERE id = $1',
+          [bob.userId],
+        ),
+      );
+      await expect(
+        t.db.withActor(alice, (s) => setPassword(s, bob.userId, 'stolen', { endSessions: true })),
+      ).rejects.toThrow(/not found/);
+      const after = await t.database.asOwner((client) =>
+        client.query<{ password_hash: string }>(
+          'SELECT password_hash FROM app_user WHERE id = $1',
+          [bob.userId],
+        ),
+      );
+      expect(after.rows).toEqual(before.rows);
+    });
+
+    it('returns a password hash only for the actor’s own account', async () => {
+      expect(await t.db.withActor(alice, getOwnPasswordHash)).toMatch(/^\$argon2id\$/);
+      const others = await t.db.withActor(alice, (s) =>
+        sql<{ id: string }>`SELECT id FROM app_user WHERE id <> ${alice.userId}`.execute(s.trx),
+      );
+      expect(others.rows).toEqual([]);
+    });
+
+    it('has no way to delete an account', async () => {
+      await expect(
+        t.db.withActor(admin, (s) =>
+          sql`DELETE FROM app_user WHERE id = ${bob.userId}`.execute(s.trx),
+        ),
+      ).rejects.toThrow(/permission denied/);
+    });
+
+    it('never changes an account’s id or creation time, even for an administrator', async () => {
+      await expect(
+        t.db.withActor(admin, (s) =>
+          sql`UPDATE app_user SET created_at = now() WHERE id = ${bob.userId}`.execute(s.trx),
+        ),
+      ).rejects.toThrow(/cannot change/);
+    });
+  });
+
+  describe('settings', () => {
+    it('are readable by anyone and writable only by an administrator', async () => {
+      await t.db.withActor(admin, (s) => writeSetting(s, 'session.lifetime_hours', 24));
+      expect(
+        (await t.db.withActor(alice, (s) => readSettings(s.trx)))['session.lifetime_hours'],
+      ).toBe(24);
+      expect((await readSettings(t.db.global))['session.lifetime_hours']).toBe(24);
+
+      await expect(
+        t.db.withActor(alice, (s) => writeSetting(s, 'session.lifetime_hours', 1)),
+      ).rejects.toThrow(/row-level security/);
+      expect((await readSettings(t.db.global))['session.lifetime_hours']).toBe(24);
+    });
+
+    it('record who changed them and cannot be attributed to someone else', async () => {
+      await expect(
+        t.db.withActor(admin, (s) =>
+          sql`INSERT INTO app_setting (key, value, updated_by)
+              VALUES ('forged', '1', ${alice.userId})`.execute(s.trx),
+        ),
+      ).rejects.toThrow(/row-level security/);
+    });
+  });
+
+  describe('audit trail', () => {
+    it('accepts an event from any actor about itself', async () => {
+      await t.db.withActor(alice, (s) => recordAudit(s, { action: 'test.alice' }));
+      const events = await t.db.withActor(admin, (s) => listAuditEvents(s, { limit: 200 }));
+      const event = events.find((e) => e.action === 'test.alice');
+      expect(event?.actorId).toBe(alice.userId);
+    });
+
+    it('is readable only by an administrator', async () => {
+      expect(await t.db.withActor(alice, (s) => listAuditEvents(s, { limit: 200 }))).toEqual([]);
+    });
+
+    it('cannot be written in another account’s name', async () => {
+      await expect(
+        t.db.withActor(alice, (s) =>
+          sql`INSERT INTO audit_event (actor_id, action) VALUES (${bob.userId}, 'forged')`.execute(
+            s.trx,
+          ),
+        ),
+      ).rejects.toThrow(/row-level security/);
+    });
+
+    it('cannot be edited or erased, even by an administrator', async () => {
+      await expect(
+        t.db.withActor(admin, (s) => sql`UPDATE audit_event SET action = 'x'`.execute(s.trx)),
+      ).rejects.toThrow(/permission denied/);
+      await expect(
+        t.db.withActor(admin, (s) => sql`DELETE FROM audit_event`.execute(s.trx)),
+      ).rejects.toThrow(/permission denied/);
+    });
+  });
+
+  describe('another Arcana installation on the same database server', () => {
+    // Its login role may become arcana_app too, because the role name is
+    // shared across the server, and it can connect to this database.
+    it('gets nothing: no accounts, no sessions, no settings, no sign-in lookup', async () => {
+      await t.db.withActor(alice, newSession);
+      await t.db.withActor(admin, (s) => writeSetting(s, 'session.lifetime_hours', 48));
+
+      await t.database.asOwner((owner) =>
+        asForeignInstallation(owner, t.database.url, async (foreign) => {
+          const role = await foreign.query<{ current_user: string; session_user: string }>(
+            'SELECT current_user, session_user',
+          );
+          expect(role.rows[0]?.current_user).toBe('arcana_app');
+          expect(role.rows[0]?.session_user).toMatch(/^arcana_t_foreign_/);
+
+          const lookup = await foreign.query("SELECT * FROM auth_login_lookup('alice')");
+          expect(lookup.rows).toEqual([]);
+
+          // Claiming to be Alice, or the administrator, changes nothing.
+          for (const claimed of [alice.userId, admin.userId]) {
+            await foreign.query('BEGIN');
+            await foreign.query("SELECT set_config('app.user_id', $1, true)", [claimed]);
+            for (const table of ['app_user', 'session', 'app_setting', 'audit_event']) {
+              const seen = await foreign.query<{ n: string }>(`SELECT count(*) AS n FROM ${table}`);
+              expect(Number(seen.rows[0]?.n), `rows visible in ${table}`).toBe(0);
+            }
+            await expect(
+              foreign.query("INSERT INTO audit_event (actor_id, action) VALUES ($1, 'forged')", [
+                claimed,
+              ]),
+            ).rejects.toThrow(/row-level security/);
+            await foreign.query('ROLLBACK');
+          }
+        }),
+      );
+
+      // The same statements as this installation's own login role do see rows.
+      expect((await t.db.loginLookup('alice'))?.id).toBe(alice.userId);
+      expect((await t.db.withActor(alice, listSessions)).length).toBeGreaterThan(0);
+    });
+  });
+
+  describe('sign-in lookup', () => {
+    it('is the only thing the application role can do without an actor', async () => {
+      expect(await t.db.loginLookup('alice')).toMatchObject({ id: alice.userId });
+      expect(await t.db.loginLookup('nobody')).toBeUndefined();
+      const direct = await sql<{ n: string }>`SELECT count(*) AS n FROM app_user`.execute(
+        t.db.global,
+      );
+      expect(Number(direct.rows[0]?.n)).toBe(0);
+    });
+  });
+});

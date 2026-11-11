@@ -1,0 +1,4 @@
+self-hosted-runner:
+  # The lab's self-hosted runner pool, selected with `runs-on: lab`.
+  labels:
+    - lab

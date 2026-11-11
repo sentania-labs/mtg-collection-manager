@@ -1,0 +1,15 @@
+{
+  "extends": "./tsconfig.base.json",
+  "compilerOptions": {
+    "noEmit": true,
+    "allowJs": true,
+    "checkJs": false,
+    "composite": false,
+    "declaration": false,
+    "sourceMap": false,
+    "paths": {
+      "@arcana/domain": ["./packages/domain/src/index.ts"]
+    }
+  },
+  "include": ["packages/*/src", "apps/*/src", "apps/*/test", "*.ts", "*.js"]
+}

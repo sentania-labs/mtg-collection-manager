@@ -1,0 +1,9 @@
+# Design artifacts and generated files are not formatted by this tool.
+index.html
+docs/
+README.md
+pnpm-lock.yaml
+deploy/helm/
+dist/
+coverage/
+.claude/
