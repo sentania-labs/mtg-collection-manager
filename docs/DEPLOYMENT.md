@@ -43,8 +43,9 @@ curl http://127.0.0.1:8080/readyz
 a named volume. To use an existing database instead, remove the `db` service
 and set `DATABASE_URL` on `app` directly.
 
-Back up with `docker compose exec db pg_dump --username arcana arcana`. See
-[Backup and restore](#backup-and-restore) before relying on it.
+Back up with `docker compose exec db pg_dump --username arcana arcana`. That
+works because `arcana` is the superuser of the bundled server; with your own
+PostgreSQL it does not. See [Backup and restore](#backup-and-restore).
 
 ## Helm
 
@@ -193,9 +194,51 @@ cannot read each other's data (ADR 0002 says why).
 
 ## Backup and restore
 
-`pg_dump` of the Arcana database is a complete backup of the data. It does not
-include roles, which belong to the server, not the database. Before restoring
-onto a new server, create both roles there first:
+### Taking a backup
+
+The dump has to be taken by a role that is exempt from row-level security.
+Arcana forces row-level security on its tables, which applies even to the
+role that owns them, and `pg_dump` refuses to run when it cannot read every
+row. Run as the owning role of your own PostgreSQL, it stops with an error at
+the first protected table and leaves no usable backup.
+
+Do not add `--enable-row-security` to get past that error. The dump then
+finishes without complaint and leaves out every session, setting and audit
+event.
+
+- **Bundled PostgreSQL** (Compose, or `postgresql.enabled` in the chart). The
+  `arcana` role there is that server's superuser, so this is a complete
+  backup as it stands:
+
+  ```sh
+  docker compose exec db pg_dump --username arcana arcana > arcana.sql
+  ```
+
+  Under Helm the same command runs in the database pod, the one whose name
+  ends in `-postgresql-0`:
+  `kubectl exec <pod> -- pg_dump --username arcana arcana > arcana.sql`
+
+- **Your own PostgreSQL**, where `arcana` is not a superuser. Dump as a
+  superuser, or create a role for backups once, as a superuser:
+
+  ```sql
+  CREATE ROLE arcana_backup LOGIN BYPASSRLS PASSWORD '...';
+  GRANT pg_read_all_data TO arcana_backup;
+  ```
+
+  ```sh
+  pg_dump --host postgres.example --username arcana_backup arcana > arcana.sql
+  ```
+
+  That role can read every table on the server and change none of them.
+
+Keep `APP_SECRET` with the backup: sessions are keyed with it.
+
+### Restoring
+
+The dump holds all of Arcana's data. It does not include roles, which belong
+to the server, not the database. Before restoring onto a new server, create
+both roles and an empty database there first:
 
 ```sql
 CREATE ROLE arcana LOGIN CREATEROLE PASSWORD '...';
@@ -204,8 +247,15 @@ GRANT arcana_app TO arcana WITH SET TRUE, INHERIT FALSE;
 CREATE DATABASE arcana OWNER arcana;
 ```
 
-Then restore as `arcana`, so it owns the tables. Keep `APP_SECRET` with the
-backup: sessions are keyed with it.
+Then restore as `arcana`, so that it owns the tables:
+
+```sh
+psql --host postgres.example --username arcana --dbname arcana \
+  --set ON_ERROR_STOP=1 --file arcana.sql
+```
+
+Both procedures, and the fact that a dump taken as the owning role fails, are
+checked on every pull request by `scripts/smoke-compose.sh`.
 
 ## Starting, health, and logs
 
