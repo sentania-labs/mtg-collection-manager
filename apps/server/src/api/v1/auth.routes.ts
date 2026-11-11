@@ -42,10 +42,11 @@ export const authRoutes =
       },
       async (request, reply) => {
         // Failures are throttled per client address and username, so an
-        // outsider slows only their own guessing. Checked before any password work.
+        // outsider slows only their own guessing. The attempt is counted here,
+        // before any password work, and given back on success.
         const address = request.ip;
         const attemptName = request.body.username.trim().toLowerCase().slice(0, 64);
-        const retryAfterMs = context.signInThrottle.retryAfterMs(address, attemptName);
+        const retryAfterMs = context.signInThrottle.attempt(address, attemptName);
         if (retryAfterMs > 0) throw tooManyAttempts(retryAfterMs);
 
         const username = normalizeUsername(request.body.username);
@@ -53,12 +54,10 @@ export const authRoutes =
         const verified = candidate
           ? await verifyPassword(candidate.password_hash, request.body.password)
           : await verifyAgainstDecoy(request.body.password);
-        const failed = () => {
-          context.signInThrottle.recordFailure(address, attemptName);
+        if (!candidate || !verified) {
           request.log.info({ event: 'auth.login_failed' }, 'sign-in failed');
-          return badCredentials();
-        };
-        if (!candidate || !verified) throw failed();
+          throw badCredentials();
+        }
 
         const token = newSessionToken();
         const result = await context.db.withActor({ userId: candidate.id }, async (scope) => {
@@ -83,8 +82,8 @@ export const authRoutes =
           });
           return { user, session };
         });
-        if (!result) throw failed();
-        context.signInThrottle.recordSuccess(address, attemptName);
+        if (!result) throw badCredentials();
+        context.signInThrottle.succeeded(address, attemptName);
 
         setSessionCookie(request, reply, {
           userId: result.user.id,

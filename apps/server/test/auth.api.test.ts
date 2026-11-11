@@ -409,6 +409,34 @@ describe('sign-in throttling', () => {
     }
   });
 
+  it('limits a burst of guesses sent all at once, before any of them is answered', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 });
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () => attempt('admin', from('203.0.113.7'))),
+    );
+    const checked = responses.filter((r) => r.statusCode === 401);
+    expect(checked.length).toBeGreaterThan(0);
+    expect(checked.length).toBeLessThanOrEqual(4);
+    expect(responses.filter((r) => r.statusCode === 429)).toHaveLength(20 - checked.length);
+  });
+
+  it('limits a burst of guesses at the current password too', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 });
+    const client = await t.adminClient();
+    const responses = await Promise.all(
+      Array.from({ length: 20 }, () =>
+        client.request('POST', '/me/password', {
+          currentPassword: generatePassword(),
+          newPassword: generatePassword(),
+        }),
+      ),
+    );
+    const checked = responses.filter((r) => r.statusCode === 400);
+    expect(checked.length).toBeGreaterThan(0);
+    expect(checked.length).toBeLessThanOrEqual(4);
+    expect(responses.filter((r) => r.statusCode === 429)).toHaveLength(20 - checked.length);
+  });
+
   it('slows guesses at the current password from a signed-in session', async () => {
     await start({ perUsername: 3, perAddress: 1_000 });
     const client = await t.adminClient();

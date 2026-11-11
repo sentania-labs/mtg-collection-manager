@@ -71,6 +71,22 @@ export class FailureThrottle {
     entries.set(slot, entry);
   }
 
+  /** Takes back one recorded failure, for an attempt that turned out to be a success. */
+  release(group: string, key = '', now = Date.now()): void {
+    const entries = this.#groups.get(group);
+    if (!entries) return;
+    const slot = this.#slot(entries, key, now);
+    const entry = entries.get(slot);
+    if (!entry || entry.forgetAt <= now) return;
+    entry.failures -= 1;
+    if (entry.failures <= 0) {
+      entries.delete(slot);
+      if (entries.size === 0) this.#groups.delete(group);
+    } else if (entry.failures <= this.options.freeFailures) {
+      entry.blockedUntil = Math.min(entry.blockedUntil, now);
+    }
+  }
+
   /** Forgets the failures recorded for one key, e.g. after a success. */
   clear(group: string, key = ''): void {
     const entries = this.#groups.get(group);
@@ -116,10 +132,14 @@ const USERNAMES_PER_ADDRESS = 32;
 /**
  * Sign-in throttling. Failures are tracked per client address and username,
  * so someone guessing at an account is slowed without anyone else being
- * locked out of it, and per client address across all usernames. A successful
- * sign-in clears only the address-and-username pair: it must not reset the
- * address count, or a guesser holding one valid account could reset it
- * between guesses.
+ * locked out of it, and per client address across all usernames.
+ *
+ * An attempt is counted as a failure the moment it is allowed, before its
+ * password is checked, so concurrent attempts cannot all pass a check that
+ * only the first of them would have failed. A success gives that count back
+ * and clears the address-and-username pair. It does not clear the address's
+ * earlier failures, or a guesser holding one valid account could reset the
+ * count between guesses.
  */
 export class SignInThrottle {
   readonly #pairs: FailureThrottle;
@@ -134,19 +154,21 @@ export class SignInThrottle {
     this.#addresses = new FailureThrottle({ ...SIGN_IN_DELAYS, freeFailures: limits.perAddress });
   }
 
-  retryAfterMs(address: string, username: string, now = Date.now()): number {
-    return Math.max(
+  /** Milliseconds to wait, or 0 when the attempt may go ahead, in which case it is now counted. */
+  attempt(address: string, username: string, now = Date.now()): number {
+    const wait = Math.max(
       this.#pairs.retryAfterMs(address, username, now),
       this.#addresses.retryAfterMs(address, '', now),
     );
-  }
-
-  recordFailure(address: string, username: string, now = Date.now()): void {
+    if (wait > 0) return wait;
     this.#pairs.recordFailure(address, username, now);
     this.#addresses.recordFailure(address, '', now);
+    return 0;
   }
 
-  recordSuccess(address: string, username: string): void {
+  /** The attempt that `attempt` counted was a success. */
+  succeeded(address: string, username: string, now = Date.now()): void {
     this.#pairs.clear(address, username);
+    this.#addresses.release(address, '', now);
   }
 }

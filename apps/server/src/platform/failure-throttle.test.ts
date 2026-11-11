@@ -81,40 +81,77 @@ describe('FailureThrottle', () => {
     expect(throttle.retryAfterMs('g', 'new', 20_000)).toBe(1_000);
     expect(throttle.retryAfterMs('g', 'other', 20_000)).toBe(0);
   });
+
+  it('takes back one failure, ending a delay that depended on it', () => {
+    const throttle = new FailureThrottle(options);
+    for (let n = 0; n < 3; n += 1) throttle.recordFailure('g', 'k', 0);
+    expect(throttle.retryAfterMs('g', 'k', 0)).toBe(1_000);
+    throttle.release('g', 'k', 0);
+    expect(throttle.retryAfterMs('g', 'k', 0)).toBe(0);
+    throttle.recordFailure('g', 'k', 0);
+    expect(throttle.retryAfterMs('g', 'k', 0)).toBe(1_000);
+  });
 });
 
 describe('SignInThrottle', () => {
   const limits = { perUsername: 2, perAddress: 4 };
+  const fail = (throttle: SignInThrottle, address: string, username: string, count: number) => {
+    for (let n = 0; n < count; n += 1) throttle.attempt(address, username, 0);
+  };
 
   it('delays an address only for the username it keeps failing against', () => {
     const throttle = new SignInThrottle(limits);
-    for (let n = 0; n < 3; n += 1) throttle.recordFailure('203.0.113.7', 'admin', 0);
-    expect(throttle.retryAfterMs('203.0.113.7', 'admin', 0)).toBeGreaterThan(0);
-    expect(throttle.retryAfterMs('203.0.113.7', 'someone', 0)).toBe(0);
+    fail(throttle, '203.0.113.7', 'admin', 3);
+    expect(throttle.attempt('203.0.113.7', 'admin', 0)).toBeGreaterThan(0);
+    expect(throttle.attempt('203.0.113.7', 'someone', 0)).toBe(0);
   });
 
   it('never blocks a username for a client who did not fail against it', () => {
     const throttle = new SignInThrottle(limits);
-    for (let n = 0; n < 50; n += 1) throttle.recordFailure('203.0.113.7', 'admin', 0);
-    expect(throttle.retryAfterMs('198.51.100.1', 'admin', 0)).toBe(0);
+    fail(throttle, '203.0.113.7', 'admin', 50);
+    expect(throttle.attempt('198.51.100.1', 'admin', 0)).toBe(0);
   });
 
   it('delays an address that fails against many usernames', () => {
     const throttle = new SignInThrottle(limits);
-    for (const name of ['a', 'b', 'c', 'd', 'e']) throttle.recordFailure('203.0.113.7', name, 0);
-    expect(throttle.retryAfterMs('203.0.113.7', 'f', 0)).toBeGreaterThan(0);
-    expect(throttle.retryAfterMs('203.0.113.8', 'f', 0)).toBe(0);
+    for (const name of ['a', 'b', 'c', 'd', 'e']) throttle.attempt('203.0.113.7', name, 0);
+    expect(throttle.attempt('203.0.113.7', 'f', 0)).toBeGreaterThan(0);
+    expect(throttle.attempt('203.0.113.8', 'f', 0)).toBe(0);
   });
 
-  it('clears the pair on success but not the address count', () => {
+  it('counts an attempt as soon as it is allowed, so a burst before any answer is limited', () => {
     const throttle = new SignInThrottle(limits);
-    for (let n = 0; n < 3; n += 1) throttle.recordFailure('203.0.113.7', 'admin', 0);
-    throttle.recordSuccess('203.0.113.7', 'admin');
-    expect(throttle.retryAfterMs('203.0.113.7', 'admin', 0)).toBe(0);
+    const allowed = Array.from({ length: 50 }, () => throttle.attempt('203.0.113.7', 'admin', 0));
+    expect(allowed.filter((wait) => wait === 0)).toHaveLength(limits.perUsername + 1);
+  });
 
-    // The failures still count towards the address: two more reach its limit.
-    throttle.recordFailure('203.0.113.7', 'other', 0);
-    throttle.recordFailure('203.0.113.7', 'other', 0);
-    expect(throttle.retryAfterMs('203.0.113.7', 'admin', 0)).toBeGreaterThan(0);
+  it('gives a successful attempt back to the address count', () => {
+    const throttle = new SignInThrottle({ perUsername: 100, perAddress: 2 });
+    for (let n = 0; n < 10; n += 1) {
+      expect(throttle.attempt('203.0.113.7', 'mine', 0)).toBe(0);
+      throttle.succeeded('203.0.113.7', 'mine', 0);
+    }
+  });
+
+  it('clears the address and username pair on success', () => {
+    const throttle = new SignInThrottle({ perUsername: 2, perAddress: 100 });
+    throttle.attempt('203.0.113.7', 'admin', 0);
+    throttle.attempt('203.0.113.7', 'admin', 0);
+    // The third is let through and would start a delay for the fourth.
+    expect(throttle.attempt('203.0.113.7', 'admin', 0)).toBe(0);
+    throttle.succeeded('203.0.113.7', 'admin', 0);
+    expect(throttle.attempt('203.0.113.7', 'admin', 0)).toBe(0);
+  });
+
+  it('does not let successes reset the address count between guesses', () => {
+    const throttle = new SignInThrottle({ perUsername: 100, perAddress: 2 });
+    for (let round = 0; round < 3; round += 1) {
+      // One guess at someone else's account, one correct sign-in to one's own.
+      throttle.attempt('203.0.113.7', 'victim', 0);
+      if (throttle.attempt('203.0.113.7', 'mine', 0) === 0) {
+        throttle.succeeded('203.0.113.7', 'mine', 0);
+      }
+    }
+    expect(throttle.attempt('203.0.113.7', 'victim', 0)).toBeGreaterThan(0);
   });
 });

@@ -51,12 +51,13 @@ export const meRoutes =
       async (request, reply) => {
         const auth = requireAuth(request);
         // A stolen session must not be a way to guess the password at speed.
+        // Counted as a failure now, before the password is checked, so that
+        // concurrent guesses cannot all pass the check; cleared on success.
         const retryAfterMs = context.passwordThrottle.retryAfterMs(auth.user.id);
         if (retryAfterMs > 0) throw tooManyAttempts(retryAfterMs);
-        const wrongPassword = () => {
-          context.passwordThrottle.recordFailure(auth.user.id);
-          return new AppError(400, 'wrong_password', 'The current password is incorrect.');
-        };
+        context.passwordThrottle.recordFailure(auth.user.id);
+        const wrongPassword = () =>
+          new AppError(400, 'wrong_password', 'The current password is incorrect.');
 
         // Hashing happens between transactions, so no database connection is
         // held while it runs.
