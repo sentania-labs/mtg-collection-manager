@@ -70,10 +70,10 @@ spec:
                   name: {{ include "arcana.secretName" . }}
                   key: ADMIN_PASSWORD
                   optional: true
-            {{- if and .Values.ingress.enabled .Values.ingress.trustProxy }}
-            # The ingress controller is the only way in and sets X-Forwarded-*.
-            - name: TRUST_PROXY
-              value: "true"
+            {{- if and .Values.ingress.enabled (gt (int .Values.ingress.trustedProxyHops) 0) }}
+            # The ingress controller is the only way in and appends to X-Forwarded-For.
+            - name: TRUSTED_PROXY_HOPS
+              value: {{ int .Values.ingress.trustedProxyHops | quote }}
             {{- end }}
           # Migrations and first-start provisioning run before the port opens.
           startupProbe:

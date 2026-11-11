@@ -8,16 +8,22 @@ export interface ThrottleOptions {
   readonly forgetAfterMs: number;
   /** Most distinct keys tracked per group. Further keys share one entry. */
   readonly maxKeysPerGroup?: number;
+  /** Most distinct groups tracked. Further groups share one. */
+  readonly maxGroups?: number;
 }
 
 interface Entry {
   failures: number;
   blockedUntil: number;
   forgetAt: number;
+  /** When the latest failure was counted, and the one before it. */
+  failedAt: number;
+  previousFailedAt: number;
 }
 
 const SWEEP_INTERVAL_MS = 60_000;
 const OVERFLOW_KEY = '*overflow*';
+const OVERFLOW_GROUP = '*overflow*';
 
 /**
  * Slows down repeated failures. Only failures count; after `freeFailures` of
@@ -26,8 +32,9 @@ const OVERFLOW_KEY = '*overflow*';
  * the key, and nothing else can extend it.
  *
  * Entries are grouped (by client address, say). Memory stays bounded without
- * ever dropping a live entry to make room: entries expire with time, and one
- * group can only hold `maxKeysPerGroup` keys before the rest share one.
+ * ever dropping a live entry to make room: entries expire with time, and once
+ * a group holds `maxKeysPerGroup` keys, or `maxGroups` groups are tracked, the
+ * rest share one entry.
  *
  * Held per process: with more than one server process each keeps its own.
  */
@@ -39,25 +46,57 @@ export class FailureThrottle {
 
   /** Milliseconds until an attempt is allowed again; 0 when it is allowed now. */
   retryAfterMs(group: string, key = '', now = Date.now()): number {
-    const entries = this.#groups.get(group);
-    if (!entries) return 0;
-    const entry = entries.get(this.#slot(entries, key, now));
-    if (!entry || entry.forgetAt <= now) return 0;
-    return Math.max(0, entry.blockedUntil - now);
+    const found = this.#find(group, key, now);
+    if (!found || found.entry.forgetAt <= now) return 0;
+    return Math.max(0, found.entry.blockedUntil - now);
   }
 
   recordFailure(group: string, key = '', now = Date.now(), maxDelayMs = Infinity): void {
     this.#sweep(now);
-    let entries = this.#groups.get(group);
+    const groupSlot = this.#groupSlot(group, now);
+    let entries = this.#groups.get(groupSlot);
     if (!entries) {
       entries = new Map();
-      this.#groups.set(group, entries);
+      this.#groups.set(groupSlot, entries);
     }
     const slot = this.#slot(entries, key, now);
     let entry = entries.get(slot);
-    if (!entry || entry.forgetAt <= now) entry = { failures: 0, blockedUntil: 0, forgetAt: 0 };
+    if (!entry || entry.forgetAt <= now) {
+      entry = { failures: 0, blockedUntil: 0, forgetAt: 0, failedAt: now, previousFailedAt: now };
+    }
 
     entry.failures += 1;
+    entry.previousFailedAt = entry.failedAt;
+    entry.failedAt = now;
+    this.#setDelay(entry, now, maxDelayMs);
+    entries.set(slot, entry);
+  }
+
+  /**
+   * Takes back the latest recorded failure, for an attempt that turned out to
+   * be a success. The delay goes back to what it was before that failure.
+   */
+  release(group: string, key = '', now = Date.now(), maxDelayMs = Infinity): void {
+    const found = this.#find(group, key, now);
+    if (!found || found.entry.forgetAt <= now) return;
+    const { entry } = found;
+    entry.failures -= 1;
+    if (entry.failures <= 0) {
+      this.#delete(found);
+      return;
+    }
+    entry.failedAt = entry.previousFailedAt;
+    this.#setDelay(entry, entry.failedAt, maxDelayMs);
+  }
+
+  /** Forgets the failures recorded for one key, e.g. after a success. */
+  clear(group: string, key = '', now = Date.now()): void {
+    const found = this.#find(group, key, now);
+    if (found) this.#delete(found);
+  }
+
+  /** The delay and expiry that follow from `entry.failures`, counted from `at`. */
+  #setDelay(entry: Entry, at: number, maxDelayMs: number): void {
     const excess = entry.failures - this.options.freeFailures;
     const delay =
       excess <= 0
@@ -66,33 +105,30 @@ export class FailureThrottle {
             this.options.baseDelayMs * 2 ** Math.min(excess - 1, 30),
             Math.min(this.options.maxDelayMs, maxDelayMs),
           );
-    entry.blockedUntil = now + delay;
+    entry.blockedUntil = at + delay;
     entry.forgetAt = entry.blockedUntil + this.options.forgetAfterMs;
-    entries.set(slot, entry);
   }
 
-  /** Takes back one recorded failure, for an attempt that turned out to be a success. */
-  release(group: string, key = '', now = Date.now()): void {
-    const entries = this.#groups.get(group);
-    if (!entries) return;
+  #find(group: string, key: string, now: number) {
+    const groupSlot = this.#groupSlot(group, now);
+    const entries = this.#groups.get(groupSlot);
+    if (!entries) return undefined;
     const slot = this.#slot(entries, key, now);
     const entry = entries.get(slot);
-    if (!entry || entry.forgetAt <= now) return;
-    entry.failures -= 1;
-    if (entry.failures <= 0) {
-      entries.delete(slot);
-      if (entries.size === 0) this.#groups.delete(group);
-    } else if (entry.failures <= this.options.freeFailures) {
-      entry.blockedUntil = Math.min(entry.blockedUntil, now);
-    }
+    return entry && { groupSlot, entries, slot, entry };
   }
 
-  /** Forgets the failures recorded for one key, e.g. after a success. */
-  clear(group: string, key = ''): void {
-    const entries = this.#groups.get(group);
-    if (!entries) return;
-    entries.delete(key);
-    if (entries.size === 0) this.#groups.delete(group);
+  #delete(found: { groupSlot: string; entries: Map<string, Entry>; slot: string }): void {
+    found.entries.delete(found.slot);
+    if (found.entries.size === 0) this.#groups.delete(found.groupSlot);
+  }
+
+  /** The group an attempt is tracked in: its own, or the shared one once too many are tracked. */
+  #groupSlot(group: string, now: number): string {
+    const max = this.options.maxGroups;
+    if (max === undefined || this.#groups.has(group) || this.#groups.size < max) return group;
+    this.#expire(now);
+    return this.#groups.size < max ? group : OVERFLOW_GROUP;
   }
 
   /** The key an attempt is tracked under: its own, or the shared one once the group is full. */
@@ -108,6 +144,10 @@ export class FailureThrottle {
   #sweep(now: number): void {
     if (now < this.#nextSweep) return;
     this.#nextSweep = now + SWEEP_INTERVAL_MS;
+    this.#expire(now);
+  }
+
+  #expire(now: number): void {
     for (const [group, entries] of this.#groups) {
       for (const [key, entry] of entries) {
         if (entry.forgetAt <= now) entries.delete(key);
@@ -128,6 +168,7 @@ export const DEFAULT_SIGN_IN_LIMITS: SignInLimits = { perUsername: 5, perAddress
 
 const SIGN_IN_DELAYS = { baseDelayMs: 1_000, maxDelayMs: 15 * 60_000, forgetAfterMs: 15 * 60_000 };
 const USERNAMES_PER_ADDRESS = 32;
+const TRACKED_ADDRESSES = 10_000;
 /**
  * While no proxy is trusted, every client behind one looks like the proxy's
  * address, so an address-wide delay must never hold anyone out for long.
@@ -158,8 +199,13 @@ export class SignInThrottle {
       ...SIGN_IN_DELAYS,
       freeFailures: limits.perUsername,
       maxKeysPerGroup: USERNAMES_PER_ADDRESS,
+      maxGroups: TRACKED_ADDRESSES,
     });
-    this.#addresses = new FailureThrottle({ ...SIGN_IN_DELAYS, freeFailures: limits.perAddress });
+    this.#addresses = new FailureThrottle({
+      ...SIGN_IN_DELAYS,
+      freeFailures: limits.perAddress,
+      maxGroups: TRACKED_ADDRESSES,
+    });
   }
 
   /** Milliseconds to wait, or 0 when the attempt may go ahead, in which case it is now counted. */
@@ -170,18 +216,17 @@ export class SignInThrottle {
     );
     if (wait > 0) return wait;
     this.#pairs.recordFailure(address, username, now);
-    this.#addresses.recordFailure(
-      address,
-      '',
-      now,
-      this.proxyTrusted() ? Infinity : UNTRUSTED_ADDRESS_MAX_DELAY_MS,
-    );
+    this.#addresses.recordFailure(address, '', now, this.#addressMaxDelayMs());
     return 0;
   }
 
   /** The attempt that `attempt` counted was a success. */
   succeeded(address: string, username: string, now = Date.now()): void {
-    this.#pairs.clear(address, username);
-    this.#addresses.release(address, '', now);
+    this.#pairs.clear(address, username, now);
+    this.#addresses.release(address, '', now, this.#addressMaxDelayMs());
+  }
+
+  #addressMaxDelayMs(): number {
+    return this.proxyTrusted() ? Infinity : UNTRUSTED_ADDRESS_MAX_DELAY_MS;
   }
 }

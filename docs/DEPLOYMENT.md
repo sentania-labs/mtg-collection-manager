@@ -16,7 +16,7 @@ these, and says which one is missing.
 | `APP_SECRET` | At least 32 characters. Keys sign-in sessions. Changing it signs everyone out. Generate with `openssl rand -hex 32` |
 | `ADMIN_USERNAME` | The first administrator. Read once, on the first start |
 | `ADMIN_PASSWORD` | At least 12 characters. Read once, on the first start |
-| `TRUST_PROXY` | Optional. `true` when a reverse proxy is in front. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| `TRUSTED_PROXY_HOPS` | Optional. How many reverse proxies are in front, `0` to `10`. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
 
 These five are the only environment variables the server reads. Once an
 administrator exists, `ADMIN_USERNAME` and `ADMIN_PASSWORD` are never read
@@ -29,7 +29,7 @@ through `GET` and `PUT /api/v1/admin/settings`:
 |---|---|---|
 | `session.lifetime_hours` | 720 | How long a sign-in lasts |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error` |
-| `network.trust_proxy` | `false`, or `TRUST_PROXY` | `true` when a reverse proxy sits in front. See below |
+| `network.trusted_proxy_hops` | `0`, or `TRUSTED_PROXY_HOPS` | How many reverse proxies sit in front, `0` to `10`. See below |
 
 ## Docker Compose
 
@@ -62,7 +62,7 @@ helm install arcana deploy/helm/arcana \
 
 With GitOps, keep secrets out of the values: create a Secret yourself holding
 `DATABASE_URL`, `APP_SECRET`, `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and set
-`secret.existingSecret` to its name. The chart sets `TRUST_PROXY` itself; see
+`secret.existingSecret` to its name. The chart sets `TRUSTED_PROXY_HOPS` itself; see
 [Behind a reverse proxy](#behind-a-reverse-proxy).
 
 For a trial, `postgresql.enabled=true` adds a single PostgreSQL instance with
@@ -80,47 +80,56 @@ run on a cluster.
 ## Behind a reverse proxy
 
 Arcana expects to sit behind a reverse proxy or ingress that terminates TLS.
-It believes the `X-Forwarded-*` headers only when told a proxy is in front: a
-client that reaches the server directly could set them to anything.
+It believes the `X-Forwarded-*` headers only as far as it is told: a client
+that reaches the server directly could set them to anything. It is told as a
+number of trusted hops, the proxies between the client and the server:
 
-- **Helm:** with `ingress.enabled=true` the chart sets `TRUST_PROXY=true`. Set
-  `ingress.trustProxy=false` to start without it.
-- **Compose:** put `TRUST_PROXY=true` in `.env` when a proxy is in front.
-- **Anything else:** set the `TRUST_PROXY` environment variable to `true`.
+- `0`: none. The headers are ignored.
+- `1`: one proxy, which is the only way in. The client address is the last
+  `X-Forwarded-For` entry, the one that proxy appended. Entries to its left,
+  which the client could have written, are never used, so it does not matter
+  whether the proxy appends to the header or overwrites it.
+- `2` or more: that many proxies in a chain. The client address is the entry
+  the outermost of them appended.
 
-`TRUST_PROXY` is only the starting value of the `network.trust_proxy` setting.
+How to set the starting number:
+
+- **Helm:** with `ingress.enabled=true` the chart sets `TRUSTED_PROXY_HOPS=1`.
+  Set `ingress.trustedProxyHops` to another number, or `0` to start without it.
+- **Compose:** put `TRUSTED_PROXY_HOPS=1` in `.env` when a proxy is in front.
+- **Anything else:** set the `TRUSTED_PROXY_HOPS` environment variable.
+
+`TRUSTED_PROXY_HOPS` is only the starting value of the `network.trusted_proxy_hops` setting.
 An administrator can change that setting while the server runs, and a value
-saved there wins over `TRUST_PROXY` from then on, including after a restart:
+saved there wins over `TRUSTED_PROXY_HOPS` from then on, including after a restart:
 
 ```sh
-curl -b cookies.txt -X PUT http://127.0.0.1:8080/api/v1/admin/settings/network.trust_proxy \
-  -H 'content-type: application/json' -d '{"value": false}'
+curl -b cookies.txt -X PUT http://127.0.0.1:8080/api/v1/admin/settings/network.trusted_proxy_hops \
+  -H 'content-type: application/json' -d '{"value": 0}'
 ```
 
-Unset, with nothing saved, the headers are not believed. The setting takes
-effect immediately. When believed, Arcana reads the public scheme, host and
-client address from the headers, and uses them to mark the session cookie
-`Secure`, to reject cross-site requests, and to throttle sign-in attempts per
-client address. When not believed, the session cookie is not marked `Secure`
-and every client behind the proxy appears to come from the proxy's own
-address.
+Unset, with nothing saved, it is `0`. The setting takes effect immediately.
+With one or more hops, Arcana reads the public scheme, host and client
+address from the headers, and uses them to mark the session cookie `Secure`,
+to reject cross-site requests, and to throttle sign-in attempts per client
+address. With `0`, the session cookie is not marked `Secure` and every client
+behind the proxy appears to come from the proxy's own address.
 
 The proxy must pass the public host through, in `Host` or `X-Forwarded-Host`.
 If it does not, Arcana sees a browser at `https://arcana.example` talking to
 `127.0.0.1:8080`, takes it for a cross-site request, and answers every sign-in
-with 403. It should also overwrite `X-Forwarded-For` rather than append to
-whatever the client sent. For nginx:
+with 403. For nginx:
 
 ```nginx
 location / {
     proxy_pass http://127.0.0.1:8080;
     proxy_set_header Host              $host;
     proxy_set_header X-Forwarded-Proto $scheme;
-    proxy_set_header X-Forwarded-For   $remote_addr;
+    proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
 }
 ```
 
-Do not trust the headers, or leave the port reachable, unless the proxy is the
+Do not trust any hops, or leave the port reachable, unless the proxy is the
 only way in: a client that reaches the server directly could then pick its own
 address and sidestep the throttling. With Compose,
 `ARCANA_LISTEN=127.0.0.1:8080` keeps the port on the host for a proxy running
@@ -135,15 +144,17 @@ times in all, whatever the usernames. A correct sign-in clears the count for
 that address and username. The count is per address, so someone guessing at an
 account never keeps its owner from signing in from elsewhere.
 
-While the headers are not believed, every client behind a proxy shares the
+With `0` hops, every client behind a proxy shares the
 proxy's address, so those counts are shared too. To keep one person from
 holding everyone out, the delay for the address as a whole is then capped at
 30 seconds. The delay for one username from that address is not: someone
 failing against `admin` can delay the administrator's own sign-in for up to
-fifteen minutes. Set `TRUST_PROXY` when a proxy is in front.
+fifteen minutes. Set `TRUSTED_PROXY_HOPS` when a proxy is in front.
 
 Counts are held in memory, forgotten fifteen minutes after the last delay
-ends, and reset when the server restarts.
+ends, and reset when the server restarts. At most 10,000 client addresses are
+tracked at once; beyond that, new addresses share one count rather than
+displacing the ones already being slowed.
 
 ## Database role
 

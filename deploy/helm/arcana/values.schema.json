@@ -103,7 +103,7 @@
         "className": { "type": "string" },
         "annotations": { "type": "object", "additionalProperties": { "type": "string" } },
         "host": { "type": "string" },
-        "trustProxy": { "type": "boolean" },
+        "trustedProxyHops": { "type": "integer", "minimum": 0, "maximum": 10 },
         "tls": {
           "type": "object",
           "additionalProperties": false,

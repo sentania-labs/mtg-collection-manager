@@ -23,8 +23,8 @@ services:
       # Read once, on the first start, to create the administrator.
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
-      # Set to true when a reverse proxy is in front. See docs/DEPLOYMENT.md.
-      TRUST_PROXY: ${TRUST_PROXY:-}
+      # Number of reverse proxies in front (1 for one proxy). 0 or unset: none. See docs/DEPLOYMENT.md.
+      TRUSTED_PROXY_HOPS: ${TRUSTED_PROXY_HOPS:-}
     ports:
       # A port, or address:port to listen on one interface only.
       - '${ARCANA_LISTEN:-8080}:8080'

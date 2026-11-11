@@ -23,11 +23,11 @@ export const SETTINGS = {
     schema: z.enum(['debug', 'info', 'warn', 'error']),
     default: 'info',
   },
-  'network.trust_proxy': {
+  'network.trusted_proxy_hops': {
     description:
-      'Whether a reverse proxy sits in front of Arcana and sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host. Starts from the TRUST_PROXY environment variable; a value saved here wins. Leave off when clients reach the server directly: they could forge those headers. Applies immediately on this server process.',
-    schema: z.boolean(),
-    default: false,
+      'How many reverse proxies sit in front of Arcana and append to X-Forwarded-For, counting from the one nearest the server. 0 when clients reach the server directly: they could forge those headers. The client address is the entry the outermost trusted proxy appended, never one the client wrote. Starts from the TRUSTED_PROXY_HOPS environment variable; a value saved here wins. Applies immediately on this server process.',
+    schema: z.number().int().min(0).max(10),
+    default: 0,
   },
 } as const;
 
@@ -42,7 +42,7 @@ function defaults(): SettingValues {
   return {
     'session.lifetime_hours': SETTINGS['session.lifetime_hours'].default,
     'log.level': SETTINGS['log.level'].default,
-    'network.trust_proxy': SETTINGS['network.trust_proxy'].default,
+    'network.trusted_proxy_hops': SETTINGS['network.trusted_proxy_hops'].default,
   };
 }
 

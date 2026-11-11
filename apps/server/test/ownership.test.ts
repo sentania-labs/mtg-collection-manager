@@ -361,18 +361,18 @@ describe('ownership enforcement', () => {
       // Its own installation: the saved setting stays in the database.
       const own = await startTestApp();
       try {
-        const key = 'network.trust_proxy';
+        const key = 'network.trusted_proxy_hops';
         const row = await own.database.asOwner((client) =>
           client.query<{ id: string }>("SELECT id FROM app_user WHERE role = 'admin'"),
         );
         const owner: Actor = { userId: row.rows[0]?.id ?? '' };
-        expect((await readSettings(own.db.global))[key]).toBe(false);
-        expect((await readSettings(own.db.global, { [key]: true }))[key]).toBe(true);
+        expect((await readSettings(own.db.global))[key]).toBe(0);
+        expect((await readSettings(own.db.global, { [key]: 1 }))[key]).toBe(1);
 
-        await own.db.withActor(owner, (s) => writeSetting(s, key, false));
-        expect((await readSettings(own.db.global, { [key]: true }))[key]).toBe(false);
-        await own.db.withActor(owner, (s) => writeSetting(s, key, true));
-        expect((await readSettings(own.db.global, { [key]: false }))[key]).toBe(true);
+        await own.db.withActor(owner, (s) => writeSetting(s, key, 0));
+        expect((await readSettings(own.db.global, { [key]: 1 }))[key]).toBe(0);
+        await own.db.withActor(owner, (s) => writeSetting(s, key, 2));
+        expect((await readSettings(own.db.global, { [key]: 1 }))[key]).toBe(2);
       } finally {
         await own.close();
       }

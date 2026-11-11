@@ -95,6 +95,46 @@ describe('FailureThrottle', () => {
     throttle.recordFailure('g', 'k', 0);
     expect(throttle.retryAfterMs('g', 'k', 0)).toBe(1_000);
   });
+
+  it('takes back the delay a released failure set, even above the free level', () => {
+    const throttle = new FailureThrottle(options);
+    for (let n = 0; n < 3; n += 1) throttle.recordFailure('g', 'k', 0);
+    throttle.recordFailure('g', 'k', 1_000);
+    throttle.recordFailure('g', 'k', 3_000);
+    // The fifth failure set a 4 s delay; giving it back leaves the 2 s one, which ended at 3 s.
+    expect(throttle.retryAfterMs('g', 'k', 3_000)).toBe(4_000);
+    throttle.release('g', 'k', 3_000);
+    expect(throttle.retryAfterMs('g', 'k', 3_000)).toBe(0);
+  });
+
+  it('releases and clears through the shared slot once a group is full', () => {
+    const throttle = new FailureThrottle({ ...options, freeFailures: 1, maxKeysPerGroup: 1 });
+    throttle.recordFailure('g', 'a', 0);
+    throttle.recordFailure('g', 'b', 0);
+    throttle.recordFailure('g', 'c', 0);
+    expect(throttle.retryAfterMs('g', 'd', 0)).toBe(1_000);
+
+    throttle.release('g', 'd', 0);
+    expect(throttle.retryAfterMs('g', 'd', 0)).toBe(0);
+    throttle.recordFailure('g', 'e', 0);
+    throttle.clear('g', 'f', 0);
+    expect(throttle.retryAfterMs('g', 'e', 0)).toBe(0);
+  });
+
+  it('never drops a live group to make room: groups past the cap share one', () => {
+    const throttle = new FailureThrottle({ ...options, freeFailures: 1, maxGroups: 2 });
+    for (const group of ['g1', 'g2']) {
+      throttle.recordFailure(group, '', 0);
+      throttle.recordFailure(group, '', 0);
+    }
+    throttle.recordFailure('g3', '', 0);
+    expect(throttle.retryAfterMs('g4', '', 0)).toBe(0);
+    throttle.recordFailure('g4', '', 0);
+    expect(throttle.retryAfterMs('g5', '', 0)).toBe(1_000);
+
+    expect(throttle.retryAfterMs('g1', '', 0)).toBe(1_000);
+    expect(throttle.retryAfterMs('g2', '', 0)).toBe(1_000);
+  });
 });
 
 describe('SignInThrottle', () => {
@@ -192,5 +232,17 @@ describe('SignInThrottle', () => {
       now += wait;
     }
     expect(longest).toBeGreaterThan(UNTRUSTED_ADDRESS_MAX_DELAY_MS);
+  });
+
+  it('gives back the delay of a successful attempt, even far above the free level', () => {
+    const throttle = new SignInThrottle({ perUsername: 1_000, perAddress: 2 }, () => true);
+    const address = '203.0.113.7';
+    expect(throttle.attempt(address, 'u', 0)).toBe(0);
+    expect(throttle.attempt(address, 'u', 0)).toBe(0);
+    expect(throttle.attempt(address, 'u', 0)).toBe(0); // third failure: 1 s
+    expect(throttle.attempt(address, 'u', 1_000)).toBe(0); // fourth: 2 s, until 3 s
+    expect(throttle.attempt(address, 'u', 3_000)).toBe(0); // fifth: 4 s, until 7 s
+    throttle.succeeded(address, 'u', 3_000);
+    expect(throttle.attempt(address, 'u', 3_000)).toBe(0);
   });
 });

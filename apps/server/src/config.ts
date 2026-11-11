@@ -19,10 +19,11 @@ const envSchema = z.object({
   APP_SECRET: z.string({ error: 'is required' }).min(32, 'must be at least 32 characters'),
   ADMIN_USERNAME: optional,
   ADMIN_PASSWORD: optional,
-  TRUST_PROXY: z
-    .enum(['true', 'false', ''], { error: 'must be true or false' })
+  TRUSTED_PROXY_HOPS: z
+    .string()
+    .regex(/^(\d|10)?$/, 'must be a whole number from 0 to 10')
     .optional()
-    .transform((value) => (value === undefined || value === '' ? undefined : value === 'true')),
+    .transform((value) => (value === undefined || value === '' ? undefined : Number(value))),
 });
 
 export interface Config {
@@ -32,10 +33,10 @@ export interface Config {
   readonly adminUsername: string | undefined;
   readonly adminPassword: string | undefined;
   /**
-   * Whether a reverse proxy is in front, as the starting value of the
-   * network.trust_proxy setting. A value an administrator has stored wins.
+   * How many reverse proxies sit in front, as the starting value of the
+   * network.trusted_proxy_hops setting. A value an administrator has stored wins.
    */
-  readonly trustProxy: boolean | undefined;
+  readonly trustedProxyHops: number | undefined;
 }
 
 export class ConfigError extends Error {
@@ -54,6 +55,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appSecret: parsed.data.APP_SECRET,
     adminUsername: parsed.data.ADMIN_USERNAME,
     adminPassword: parsed.data.ADMIN_PASSWORD,
-    trustProxy: parsed.data.TRUST_PROXY,
+    trustedProxyHops: parsed.data.TRUSTED_PROXY_HOPS,
   };
 }

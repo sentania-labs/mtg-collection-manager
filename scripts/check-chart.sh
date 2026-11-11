@@ -92,26 +92,35 @@ if [ "${names}" != "ADMIN_PASSWORD ADMIN_USERNAME APP_SECRET DATABASE_URL " ]; t
   exit 1
 fi
 
-step "with an ingress the server is also told a proxy is in front, and only that is added"
+step "with an ingress the server is also told how many proxies are in front, and only that is added"
 ingress=(--set ingress.enabled=true --set ingress.host=arcana.example)
 names="$(server_env_names "${secrets[@]}" "${external_db[@]}" "${ingress[@]}")"
-if [ "${names}" != "ADMIN_PASSWORD ADMIN_USERNAME APP_SECRET DATABASE_URL TRUST_PROXY " ]; then
+if [ "${names}" != "ADMIN_PASSWORD ADMIN_USERNAME APP_SECRET DATABASE_URL TRUSTED_PROXY_HOPS " ]; then
   echo "unexpected environment variables on the server: ${names}" >&2
   exit 1
 fi
-trust_value="$(render "${secrets[@]}" "${external_db[@]}" "${ingress[@]}" \
-  --show-only templates/deployment.yaml |
-  grep --after-context=1 --extended-regexp '^ +- name: TRUST_PROXY$' | tail -n 1 | awk '{print $2}')"
-if [ "${trust_value}" != '"true"' ]; then
-  echo "TRUST_PROXY rendered as ${trust_value}, expected \"true\"" >&2
+trusted_hops() {
+  render "${secrets[@]}" "${external_db[@]}" "${ingress[@]}" "$@" \
+    --show-only templates/deployment.yaml |
+    grep --after-context=1 --extended-regexp '^ +- name: TRUSTED_PROXY_HOPS$' | tail -n 1 |
+    awk '{print $2}'
+}
+hops="$(trusted_hops)"
+if [ "${hops}" != '"1"' ]; then
+  echo "TRUSTED_PROXY_HOPS rendered as ${hops} by default, expected \"1\"" >&2
+  exit 1
+fi
+hops="$(trusted_hops --set ingress.trustedProxyHops=2)"
+if [ "${hops}" != '"2"' ]; then
+  echo "TRUSTED_PROXY_HOPS rendered as ${hops} for two hops, expected \"2\"" >&2
   exit 1
 fi
 
-step "ingress.trustProxy=false leaves the server not trusting forwarded headers"
+step "ingress.trustedProxyHops=0 leaves the server not trusting forwarded headers"
 names="$(server_env_names "${secrets[@]}" "${external_db[@]}" "${ingress[@]}" \
-  --set ingress.trustProxy=false)"
+  --set ingress.trustedProxyHops=0)"
 if [ "${names}" != "ADMIN_PASSWORD ADMIN_USERNAME APP_SECRET DATABASE_URL " ]; then
-  echo "TRUST_PROXY was rendered although ingress.trustProxy is false: ${names}" >&2
+  echo "TRUSTED_PROXY_HOPS was rendered although ingress.trustedProxyHops is 0: ${names}" >&2
   exit 1
 fi
 
@@ -127,6 +136,7 @@ must_fail "adminPassword" "${secrets[@]}" "${external_db[@]}" --set secret.admin
 must_fail "url" "${secrets[@]}" --set database.url=mysql://db/arcana
 must_fail "password" "${secrets[@]}" --set postgresql.enabled=true \
   --set 'postgresql.password=has/slash'
+must_fail "trustedProxyHops" "${secrets[@]}" "${external_db[@]}" --set ingress.trustedProxyHops=11
 must_fail "additional properties" "${secrets[@]}" "${external_db[@]}" --set nonsense=true
 
 printf '\nchart checks passed\n'

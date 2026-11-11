@@ -13,22 +13,31 @@ describe('loadConfig', () => {
       appSecret: valid.APP_SECRET,
       adminUsername: undefined,
       adminPassword: undefined,
-      trustProxy: undefined,
+      trustedProxyHops: undefined,
     });
   });
 
-  it('reads TRUST_PROXY as true, false, or unset', () => {
-    expect(loadConfig({ ...valid, TRUST_PROXY: 'true' }).trustProxy).toBe(true);
-    expect(loadConfig({ ...valid, TRUST_PROXY: 'false' }).trustProxy).toBe(false);
-    expect(loadConfig({ ...valid, TRUST_PROXY: '' }).trustProxy).toBeUndefined();
+  it('reads TRUSTED_PROXY_HOPS as a number of hops, or unset', () => {
+    expect(loadConfig({ ...valid, TRUSTED_PROXY_HOPS: '0' }).trustedProxyHops).toBe(0);
+    expect(loadConfig({ ...valid, TRUSTED_PROXY_HOPS: '1' }).trustedProxyHops).toBe(1);
+    expect(loadConfig({ ...valid, TRUSTED_PROXY_HOPS: '10' }).trustedProxyHops).toBe(10);
+    expect(loadConfig({ ...valid, TRUSTED_PROXY_HOPS: '' }).trustedProxyHops).toBeUndefined();
   });
 
-  it('rejects a TRUST_PROXY that is not true or false, without echoing it', () => {
-    expect(() => loadConfig({ ...valid, TRUST_PROXY: 'yes-please' })).toThrow(
-      /TRUST_PROXY must be true or false/,
-    );
-    expect(() => loadConfig({ ...valid, TRUST_PROXY: 'yes-please' })).not.toThrow(/yes-please/);
-  });
+  it.each(['true', '11', '-1', '1.5', 'yes-please'])(
+    'rejects TRUSTED_PROXY_HOPS=%s, without echoing it',
+    (value) => {
+      let message = '';
+      try {
+        loadConfig({ ...valid, TRUSTED_PROXY_HOPS: value });
+      } catch (error) {
+        expect(error).toBeInstanceOf(ConfigError);
+        message = (error as Error).message;
+      }
+      expect(message).toContain('TRUSTED_PROXY_HOPS must be a whole number from 0 to 10');
+      expect(message).not.toContain(value);
+    },
+  );
 
   it('treats empty administrator variables as unset', () => {
     const config = loadConfig({ ...valid, ADMIN_USERNAME: '', ADMIN_PASSWORD: '' });

@@ -58,7 +58,7 @@ async function serve(log: Logger, flags: { host: string; port: number }): Promis
     sessionKey: deriveKey(config.appSecret, 'session-token'),
     expectedMigration: latestVersion(prepared.migrations),
     logger: log,
-    trustProxy: config.trustProxy,
+    trustedProxyHops: config.trustedProxyHops,
   });
 
   let stopping = false;

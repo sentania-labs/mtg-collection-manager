@@ -305,7 +305,9 @@ describe('behind a reverse proxy', () => {
 
   it('believes them from then on, without a restart', async () => {
     const admin = await t.adminClient();
-    const put = await admin.request('PUT', '/admin/settings/network.trust_proxy', { value: true });
+    const put = await admin.request('PUT', '/admin/settings/network.trusted_proxy_hops', {
+      value: 1,
+    });
     expect(put.statusCode).toBe(204);
 
     const response = await throughProxy(t.client());
@@ -318,8 +320,11 @@ describe('sign-in throttling', () => {
   let t: TestApp;
 
   // A fresh server per test, so one test's attempts do not count in the next.
-  async function start(limits: { perUsername: number; perAddress: number }, trustProxy?: boolean) {
-    t = await startTestApp({ signInLimits: limits, trustProxy });
+  async function start(
+    limits: { perUsername: number; perAddress: number },
+    trustedProxyHops?: number,
+  ) {
+    t = await startTestApp({ signInLimits: limits, trustedProxyHops });
   }
 
   afterEach(async () => {
@@ -372,7 +377,7 @@ describe('sign-in throttling', () => {
   it('takes the client address from the proxy once one is declared', async () => {
     await start({ perUsername: 3, perAddress: 1_000 });
     const admin = await t.adminClient();
-    await admin.request('PUT', '/admin/settings/network.trust_proxy', { value: true });
+    await admin.request('PUT', '/admin/settings/network.trusted_proxy_hops', { value: 1 });
 
     const via = (address: string) => ({ headers: { 'x-forwarded-for': address } });
     for (let n = 0; n < 4; n += 1) await attempt('admin', via('198.51.100.1'));
@@ -380,8 +385,8 @@ describe('sign-in throttling', () => {
     expect((await attempt('admin', via('198.51.100.2'))).statusCode).toBe(401);
   });
 
-  it('uses the proxy’s client address from the start when TRUST_PROXY says a proxy is in front', async () => {
-    await start({ perUsername: 3, perAddress: 1_000 }, true);
+  it('uses the proxy’s client address from the start when TRUSTED_PROXY_HOPS says one proxy is in front', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 }, 1);
     const via = (address: string) => ({ headers: { 'x-forwarded-for': address } });
     for (let n = 0; n < 20; n += 1) await attempt('admin', via('198.51.100.1'));
     expect((await attempt('admin', via('198.51.100.1'))).statusCode).toBe(429);
@@ -390,8 +395,8 @@ describe('sign-in throttling', () => {
     expect(real.statusCode).toBe(200);
   });
 
-  it('lets a setting saved by an administrator override TRUST_PROXY, and keeps it through other changes', async () => {
-    await start({ perUsername: 3, perAddress: 1_000 }, true);
+  it('lets a setting saved by an administrator override TRUSTED_PROXY_HOPS, and keeps it through other changes', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 }, 1);
     const admin = await t.adminClient();
     const via = (address: string) => ({ headers: { 'x-forwarded-for': address } });
 
@@ -400,9 +405,29 @@ describe('sign-in throttling', () => {
     expect((await attempt('admin', via('198.51.100.1'))).statusCode).toBe(429);
     expect((await attempt('admin', via('198.51.100.9'))).statusCode).toBe(401);
 
-    await admin.request('PUT', '/admin/settings/network.trust_proxy', { value: false });
+    await admin.request('PUT', '/admin/settings/network.trusted_proxy_hops', { value: 0 });
     for (let n = 1; n <= 4; n += 1) await attempt('someone', via(`198.51.100.${n}`));
     expect((await attempt('someone', via('198.51.100.77'))).statusCode).toBe(429);
+  });
+
+  it('takes the address the nearest proxy appended, not one the client wrote', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 }, 1);
+    const forged = (n: number, real: string) => ({
+      headers: { 'x-forwarded-for': `203.0.113.${n}, ${real}` },
+    });
+    for (let n = 1; n <= 4; n += 1) await attempt('admin', forged(n, '198.51.100.1'));
+    expect((await attempt('admin', forged(99, '198.51.100.1'))).statusCode).toBe(429);
+    expect((await attempt('admin', forged(99, '198.51.100.2'))).statusCode).toBe(401);
+  });
+
+  it('counts two trusted hops back to the address the outer proxy appended', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 }, 2);
+    const via = (client: string) => ({
+      headers: { 'x-forwarded-for': `${client}, 192.0.2.10` },
+    });
+    for (let n = 0; n < 4; n += 1) await attempt('admin', via('198.51.100.1'));
+    expect((await attempt('admin', via('198.51.100.1'))).statusCode).toBe(429);
+    expect((await attempt('admin', via('198.51.100.2'))).statusCode).toBe(401);
   });
 
   it('also slows an address that tries many usernames, and only that address', async () => {

@@ -142,13 +142,16 @@ the mistakes these tests exist to catch.
   client address, and answers with a growing delay rather than a lockout. A
   success clears the address-and-username count. Nobody can lock an account
   out from another address. The client address comes from `X-Forwarded-For`
-  only when `network.trust_proxy` is on, which starts from the `TRUST_PROXY`
-  environment variable and is overridden by a value an administrator has
-  saved. While it is off, the address-wide delay is capped at 30 seconds,
-  because every client behind a proxy then shares one address. A client that
-  reaches the server directly while it is on can forge its address and
-  sidestep the limit. Memory is bounded by time and by a cap on usernames
-  tracked per address, never by dropping live counts.
+  only through the number of trusted hops in `network.trusted_proxy_hops`
+  (default 0; starts from `TRUSTED_PROXY_HOPS`; a value an administrator has
+  saved wins). It is the entry the outermost trusted proxy appended, never the
+  leftmost, so a client cannot choose its own throttle key by writing the
+  header. At 0 hops the address-wide delay is capped at 30 seconds, because
+  every client behind a proxy then shares one address. A client that reaches
+  the server directly while hops are trusted can still forge its address.
+  Memory is bounded by time, by a cap on usernames per address and by a cap on
+  tracked addresses, never by dropping live counts: past a cap, newcomers share
+  one count.
 
 ## Adding an owner-scoped table
 

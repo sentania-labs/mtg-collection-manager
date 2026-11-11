@@ -35,8 +35,8 @@ export interface AppOptions {
   readonly logger: Logger;
   /** Failed sign-ins tolerated before delays begin. */
   readonly signInLimits?: SignInLimits;
-  /** The starting value of network.trust_proxy, from TRUST_PROXY. A stored setting wins. */
-  readonly trustProxy?: boolean | undefined;
+  /** Starting value of network.trusted_proxy_hops, from TRUSTED_PROXY_HOPS. A stored one wins. */
+  readonly trustedProxyHops?: number | undefined;
 }
 
 /** What route modules need. */
@@ -61,12 +61,14 @@ function isFastifyError(error: unknown): error is FastifyError {
 export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // Typed as Fastify's own logger interface so plugins see the standard instance type.
   const loggerInstance: FastifyBaseLogger = options.logger;
-  let trustProxy = false;
+  let trustedProxyHops = 0;
   const app = Fastify({
     loggerInstance,
-    // Forwarded headers are believed only while the administrator's
-    // network.trust_proxy setting says a proxy is in front. Read per request.
-    trustProxy: () => trustProxy,
+    // Forwarded headers are believed only from the nearest trusted_proxy_hops
+    // hops, counting from the socket, so the client address is the one the
+    // outermost trusted proxy appended and never an entry the client wrote.
+    // Read per request.
+    trustProxy: (_address, hop) => hop < trustedProxyHops,
     genReqId: () => randomUUID(),
     bodyLimit: 64 * 1024,
   });
@@ -139,10 +141,12 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
 
   const applySettings = (settings: SettingValues) => {
     app.log.level = settings['log.level'];
-    trustProxy = settings['network.trust_proxy'];
+    trustedProxyHops = settings['network.trusted_proxy_hops'];
   };
   const startupSettings: Partial<SettingValues> =
-    options.trustProxy === undefined ? {} : { 'network.trust_proxy': options.trustProxy };
+    options.trustedProxyHops === undefined
+      ? {}
+      : { 'network.trusted_proxy_hops': options.trustedProxyHops };
   applySettings(await readSettings(options.db.global, startupSettings));
 
   const signInLimits = options.signInLimits ?? DEFAULT_SIGN_IN_LIMITS;
@@ -150,7 +154,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     db: options.db,
     sessionKey: options.sessionKey,
     startupSettings,
-    signInThrottle: new SignInThrottle(signInLimits, () => trustProxy),
+    signInThrottle: new SignInThrottle(signInLimits, () => trustedProxyHops > 0),
     passwordThrottle: new FailureThrottle({
       freeFailures: signInLimits.perUsername,
       baseDelayMs: 1_000,
