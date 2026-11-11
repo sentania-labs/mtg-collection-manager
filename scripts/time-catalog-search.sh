@@ -23,7 +23,9 @@ cookies="${workdir}/cookies"
 umask 077
 
 # Built without the shell seeing the password as an argument.
-printf '{"username":"%s","password":"%s"}' "${username}" "${ARCANA_PASSWORD}" >"${workdir}/login.json"
+ARCANA_USERNAME="${username}" node -e \
+  'process.stdout.write(JSON.stringify({ username: process.env.ARCANA_USERNAME, password: process.env.ARCANA_PASSWORD }))' \
+  >"${workdir}/login.json"
 curl --silent --show-error --fail --cookie-jar "${cookies}" \
   --header 'content-type: application/json' --data "@${workdir}/login.json" \
   "${base}/api/v1/auth/login" >/dev/null

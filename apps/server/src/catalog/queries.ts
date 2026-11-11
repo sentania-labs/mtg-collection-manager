@@ -640,19 +640,21 @@ export async function requestSync(
   scope: ActorScope,
   force: boolean,
 ): Promise<{ sync: SyncView; created: boolean }> {
-  const created = await scope.trx
-    .insertInto('catalog_sync')
-    .values({ trigger: 'manual', status: 'queued', requested_by: scope.actor.userId, force })
-    .onConflict((conflict) => conflict.doNothing())
-    .returning(SYNC_COLUMNS)
-    .executeTakeFirst();
-  if (created) return { sync: toSync(created), created: true };
-  const outstanding = await scope.trx
-    .selectFrom('catalog_sync')
-    .select(SYNC_COLUMNS)
-    .where('status', 'in', ['queued', 'running'])
-    .orderBy('id', 'desc')
-    .limit(1)
-    .executeTakeFirstOrThrow();
-  return { sync: toSync(outstanding), created: false };
+  for (;;) {
+    const created = await scope.trx
+      .insertInto('catalog_sync')
+      .values({ trigger: 'manual', status: 'queued', requested_by: scope.actor.userId, force })
+      .onConflict((conflict) => conflict.doNothing())
+      .returning(SYNC_COLUMNS)
+      .executeTakeFirst();
+    if (created) return { sync: toSync(created), created: true };
+    const outstanding = await scope.trx
+      .selectFrom('catalog_sync')
+      .select(SYNC_COLUMNS)
+      .where('status', 'in', ['queued', 'running'])
+      .orderBy('id', 'desc')
+      .limit(1)
+      .executeTakeFirst();
+    if (outstanding) return { sync: toSync(outstanding), created: false };
+  }
 }

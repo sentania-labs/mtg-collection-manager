@@ -48,8 +48,8 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
   and finishes, legality in every format, and Scryfall's daily price estimate.
   The file is streamed into the database; the real one (120,054 printings)
   loads in 75 seconds under a 4 GB memory limit, peaking at 366 MB.
-- **A catalog that is separate from what accounts own.** Five global tables
-  the application role can only read. See ADR 0003.
+- **A catalog that is separate from what accounts own.** Four global read-only
+  tables for the application role, plus `catalog_sync`. See ADR 0003.
 - **Search.** By part of a name, ignoring case, accents and punctuation, with
   the nearest names offered for a misspelling; by rules text, type line and
   format legality. "force of w" returns Force of Will with all 20 printings
