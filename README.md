@@ -32,7 +32,7 @@ The application is being built behind the prototype, backend first. No applicati
 
 - [Implementation status](./docs/STATUS.md): what exists today, on one page
 - [Roadmap](./docs/ROADMAP.md)
-- [Deploying](./docs/DEPLOYMENT.md): Docker Compose and Helm, and the four environment variables
+- [Deploying](./docs/DEPLOYMENT.md): Docker Compose and Helm, and the five environment variables
 - Decisions: [ADR 0001, stack](./docs/adr/0001-stack.md) · [ADR 0002, ownership enforcement](./docs/adr/0002-ownership-enforcement.md)
 
 What exists so far is the foundation: accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs.

@@ -4,7 +4,7 @@ import { z } from 'zod';
  * The complete list of environment variables the server reads. Everything else
  * is a setting an administrator changes at runtime (see identity/settings.ts).
  *
- * IMAGE_CACHE_DIR, the fifth variable in the plan, arrives with the card
+ * IMAGE_CACHE_DIR, the sixth variable in the plan, arrives with the card
  * catalog; nothing reads it yet.
  */
 const optional = z
@@ -19,6 +19,10 @@ const envSchema = z.object({
   APP_SECRET: z.string({ error: 'is required' }).min(32, 'must be at least 32 characters'),
   ADMIN_USERNAME: optional,
   ADMIN_PASSWORD: optional,
+  TRUST_PROXY: z
+    .enum(['true', 'false', ''], { error: 'must be true or false' })
+    .optional()
+    .transform((value) => (value === undefined || value === '' ? undefined : value === 'true')),
 });
 
 export interface Config {
@@ -27,6 +31,11 @@ export interface Config {
   readonly appSecret: string;
   readonly adminUsername: string | undefined;
   readonly adminPassword: string | undefined;
+  /**
+   * Whether a reverse proxy is in front, as the starting value of the
+   * network.trust_proxy setting. A value an administrator has stored wins.
+   */
+  readonly trustProxy: boolean | undefined;
 }
 
 export class ConfigError extends Error {
@@ -45,5 +54,6 @@ export function loadConfig(env: NodeJS.ProcessEnv = process.env): Config {
     appSecret: parsed.data.APP_SECRET,
     adminUsername: parsed.data.ADMIN_USERNAME,
     adminPassword: parsed.data.ADMIN_PASSWORD,
+    trustProxy: parsed.data.TRUST_PROXY,
   };
 }

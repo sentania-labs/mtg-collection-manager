@@ -25,7 +25,7 @@ export const SETTINGS = {
   },
   'network.trust_proxy': {
     description:
-      'Whether a reverse proxy sits in front of Arcana and sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host. Leave off when clients reach the server directly: they could forge those headers. Applies immediately on this server process.',
+      'Whether a reverse proxy sits in front of Arcana and sets X-Forwarded-For, X-Forwarded-Proto and X-Forwarded-Host. Starts from the TRUST_PROXY environment variable; a value saved here wins. Leave off when clients reach the server directly: they could forge those headers. Applies immediately on this server process.',
     schema: z.boolean(),
     default: false,
   },
@@ -47,17 +47,19 @@ function defaults(): SettingValues {
 }
 
 /**
- * Reads every setting, falling back to the default for any that is unset or
- * whose stored value no longer passes validation.
+ * Reads every setting. One that is unset, or whose stored value no longer
+ * passes validation, takes its startup value if the server was started with
+ * one, and otherwise its default. A stored value always wins.
  */
 export async function readSettings(
   db: Kysely<GlobalTables> | Transaction<Database>,
+  startup: Partial<SettingValues> = {},
 ): Promise<SettingValues> {
   const rows = await (db as Kysely<GlobalTables>)
     .selectFrom('app_setting')
     .select(['key', 'value'])
     .execute();
-  const values: Record<string, unknown> = defaults();
+  const values: Record<string, unknown> = { ...defaults(), ...startup };
   for (const row of rows) {
     if (!isSettingKey(row.key)) continue;
     const parsed = SETTINGS[row.key].schema.safeParse(row.value);

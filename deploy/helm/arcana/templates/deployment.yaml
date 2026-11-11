@@ -45,7 +45,7 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
-            # These four are the only variables the server reads. Everything
+            # These five are the only variables the server reads. Everything
             # else is a setting an administrator changes in the application.
             - name: DATABASE_URL
               valueFrom:
@@ -70,6 +70,11 @@ spec:
                   name: {{ include "arcana.secretName" . }}
                   key: ADMIN_PASSWORD
                   optional: true
+            {{- if and .Values.ingress.enabled .Values.ingress.trustProxy }}
+            # The ingress controller is the only way in and sets X-Forwarded-*.
+            - name: TRUST_PROXY
+              value: "true"
+            {{- end }}
           # Migrations and first-start provisioning run before the port opens.
           startupProbe:
             httpGet:

@@ -16,13 +16,15 @@ services:
       db:
         condition: service_healthy
     environment:
-      # These four are the only variables the server reads. Everything else is
+      # These five are the only variables the server reads. Everything else is
       # a setting an administrator changes in the application.
       DATABASE_URL: postgres://arcana:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in .env}@db:5432/arcana
       APP_SECRET: ${APP_SECRET:?Set APP_SECRET in .env}
       # Read once, on the first start, to create the administrator.
       ADMIN_USERNAME: ${ADMIN_USERNAME:-}
       ADMIN_PASSWORD: ${ADMIN_PASSWORD:-}
+      # Set to true when a reverse proxy is in front. See docs/DEPLOYMENT.md.
+      TRUST_PROXY: ${TRUST_PROXY:-}
     ports:
       # A port, or address:port to listen on one interface only.
       - '${ARCANA_LISTEN:-8080}:8080'

@@ -46,7 +46,7 @@ export class FailureThrottle {
     return Math.max(0, entry.blockedUntil - now);
   }
 
-  recordFailure(group: string, key = '', now = Date.now()): void {
+  recordFailure(group: string, key = '', now = Date.now(), maxDelayMs = Infinity): void {
     this.#sweep(now);
     let entries = this.#groups.get(group);
     if (!entries) {
@@ -64,7 +64,7 @@ export class FailureThrottle {
         ? 0
         : Math.min(
             this.options.baseDelayMs * 2 ** Math.min(excess - 1, 30),
-            this.options.maxDelayMs,
+            Math.min(this.options.maxDelayMs, maxDelayMs),
           );
     entry.blockedUntil = now + delay;
     entry.forgetAt = entry.blockedUntil + this.options.forgetAfterMs;
@@ -128,6 +128,11 @@ export const DEFAULT_SIGN_IN_LIMITS: SignInLimits = { perUsername: 5, perAddress
 
 const SIGN_IN_DELAYS = { baseDelayMs: 1_000, maxDelayMs: 15 * 60_000, forgetAfterMs: 15 * 60_000 };
 const USERNAMES_PER_ADDRESS = 32;
+/**
+ * While no proxy is trusted, every client behind one looks like the proxy's
+ * address, so an address-wide delay must never hold anyone out for long.
+ */
+export const UNTRUSTED_ADDRESS_MAX_DELAY_MS = 30_000;
 
 /**
  * Sign-in throttling. Failures are tracked per client address and username,
@@ -145,7 +150,10 @@ export class SignInThrottle {
   readonly #pairs: FailureThrottle;
   readonly #addresses: FailureThrottle;
 
-  constructor(limits: SignInLimits = DEFAULT_SIGN_IN_LIMITS) {
+  constructor(
+    limits: SignInLimits,
+    private readonly proxyTrusted: () => boolean,
+  ) {
     this.#pairs = new FailureThrottle({
       ...SIGN_IN_DELAYS,
       freeFailures: limits.perUsername,
@@ -162,7 +170,12 @@ export class SignInThrottle {
     );
     if (wait > 0) return wait;
     this.#pairs.recordFailure(address, username, now);
-    this.#addresses.recordFailure(address, '', now);
+    this.#addresses.recordFailure(
+      address,
+      '',
+      now,
+      this.proxyTrusted() ? Infinity : UNTRUSTED_ADDRESS_MAX_DELAY_MS,
+    );
     return 0;
   }
 

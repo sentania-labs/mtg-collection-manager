@@ -142,7 +142,10 @@ the mistakes these tests exist to catch.
   client address, and answers with a growing delay rather than a lockout. A
   success clears the address-and-username count. Nobody can lock an account
   out from another address. The client address comes from `X-Forwarded-For`
-  only when an administrator has set `network.trust_proxy`; a client that
+  only when `network.trust_proxy` is on, which starts from the `TRUST_PROXY`
+  environment variable and is overridden by a value an administrator has
+  saved. While it is off, the address-wide delay is capped at 30 seconds,
+  because every client behind a proxy then shares one address. A client that
   reaches the server directly while it is on can forge its address and
   sidestep the limit. Memory is bounded by time and by a cap on usernames
   tracked per address, never by dropping live counts.

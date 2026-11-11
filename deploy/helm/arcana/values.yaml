@@ -75,9 +75,12 @@ ingress:
   enabled: false
   className: ""
   annotations: {}
-  # Arcana reads the public scheme, host and client address from X-Forwarded-*
-  # headers only once an administrator sets network.trust_proxy to true, so the
-  # ingress controller must set them (the common controllers do).
+  # With the ingress enabled, Arcana is started believing the X-Forwarded-*
+  # headers (public scheme, host, client address), so the ingress controller
+  # must set them (the common controllers do) and must be the only way in. Set
+  # false to start without trusting them; an administrator can still change it
+  # in the application, and a saved setting wins over this.
+  trustProxy: true
   host: ""
   tls:
     # Name of a TLS Secret for the host. Empty serves the host without TLS here.

@@ -80,11 +80,38 @@ if render --set secret.existingSecret=arcana-credentials | grep --quiet '^kind: 
   exit 1
 fi
 
-step "the server gets exactly the four documented environment variables"
-names="$(render "${secrets[@]}" "${external_db[@]}" --show-only templates/deployment.yaml |
-  grep --extended-regexp '^ +- name: [A-Z_]+$' | awk '{print $3}' | sort | tr '\n' ' ')"
+server_env_names() {
+  render "$@" --show-only templates/deployment.yaml |
+    grep --extended-regexp '^ +- name: [A-Z_]+$' | awk '{print $3}' | sort | tr '\n' ' '
+}
+
+step "without an ingress the server gets exactly the four always-present environment variables"
+names="$(server_env_names "${secrets[@]}" "${external_db[@]}")"
 if [ "${names}" != "ADMIN_PASSWORD ADMIN_USERNAME APP_SECRET DATABASE_URL " ]; then
   echo "unexpected environment variables on the server: ${names}" >&2
+  exit 1
+fi
+
+step "with an ingress the server is also told a proxy is in front, and only that is added"
+ingress=(--set ingress.enabled=true --set ingress.host=arcana.example)
+names="$(server_env_names "${secrets[@]}" "${external_db[@]}" "${ingress[@]}")"
+if [ "${names}" != "ADMIN_PASSWORD ADMIN_USERNAME APP_SECRET DATABASE_URL TRUST_PROXY " ]; then
+  echo "unexpected environment variables on the server: ${names}" >&2
+  exit 1
+fi
+trust_value="$(render "${secrets[@]}" "${external_db[@]}" "${ingress[@]}" \
+  --show-only templates/deployment.yaml |
+  grep --after-context=1 --extended-regexp '^ +- name: TRUST_PROXY$' | tail -n 1 | awk '{print $2}')"
+if [ "${trust_value}" != '"true"' ]; then
+  echo "TRUST_PROXY rendered as ${trust_value}, expected \"true\"" >&2
+  exit 1
+fi
+
+step "ingress.trustProxy=false leaves the server not trusting forwarded headers"
+names="$(server_env_names "${secrets[@]}" "${external_db[@]}" "${ingress[@]}" \
+  --set ingress.trustProxy=false)"
+if [ "${names}" != "ADMIN_PASSWORD ADMIN_USERNAME APP_SECRET DATABASE_URL " ]; then
+  echo "TRUST_PROXY was rendered although ingress.trustProxy is false: ${names}" >&2
   exit 1
 fi
 

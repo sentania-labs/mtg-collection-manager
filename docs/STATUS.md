@@ -43,13 +43,13 @@ Updated 2026-11-10. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 
 ## Configuration
 
-Four environment variables, and no others: `DATABASE_URL`, `APP_SECRET`,
-`ADMIN_USERNAME`, `ADMIN_PASSWORD`. A fifth, `IMAGE_CACHE_DIR`, arrives with
-the card catalog in M2.
+Five environment variables, and no others: `DATABASE_URL`, `APP_SECRET`,
+`ADMIN_USERNAME`, `ADMIN_PASSWORD`, and the optional `TRUST_PROXY`. A sixth,
+`IMAGE_CACHE_DIR`, arrives with the card catalog in M2.
 
 Everything else is a setting an administrator changes at runtime. Today there
 are three: session lifetime, log level, and whether a reverse proxy is in
-front.
+front, which `TRUST_PROXY` sets the starting value of.
 
 ## Known gaps in M1
 

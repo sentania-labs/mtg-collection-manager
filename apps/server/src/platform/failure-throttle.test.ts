@@ -1,5 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { FailureThrottle, SignInThrottle } from './failure-throttle.js';
+import {
+  FailureThrottle,
+  SignInThrottle,
+  UNTRUSTED_ADDRESS_MAX_DELAY_MS,
+} from './failure-throttle.js';
 
 const options = {
   freeFailures: 2,
@@ -100,33 +104,33 @@ describe('SignInThrottle', () => {
   };
 
   it('delays an address only for the username it keeps failing against', () => {
-    const throttle = new SignInThrottle(limits);
+    const throttle = new SignInThrottle(limits, () => true);
     fail(throttle, '203.0.113.7', 'admin', 3);
     expect(throttle.attempt('203.0.113.7', 'admin', 0)).toBeGreaterThan(0);
     expect(throttle.attempt('203.0.113.7', 'someone', 0)).toBe(0);
   });
 
   it('never blocks a username for a client who did not fail against it', () => {
-    const throttle = new SignInThrottle(limits);
+    const throttle = new SignInThrottle(limits, () => true);
     fail(throttle, '203.0.113.7', 'admin', 50);
     expect(throttle.attempt('198.51.100.1', 'admin', 0)).toBe(0);
   });
 
   it('delays an address that fails against many usernames', () => {
-    const throttle = new SignInThrottle(limits);
+    const throttle = new SignInThrottle(limits, () => true);
     for (const name of ['a', 'b', 'c', 'd', 'e']) throttle.attempt('203.0.113.7', name, 0);
     expect(throttle.attempt('203.0.113.7', 'f', 0)).toBeGreaterThan(0);
     expect(throttle.attempt('203.0.113.8', 'f', 0)).toBe(0);
   });
 
   it('counts an attempt as soon as it is allowed, so a burst before any answer is limited', () => {
-    const throttle = new SignInThrottle(limits);
+    const throttle = new SignInThrottle(limits, () => true);
     const allowed = Array.from({ length: 50 }, () => throttle.attempt('203.0.113.7', 'admin', 0));
     expect(allowed.filter((wait) => wait === 0)).toHaveLength(limits.perUsername + 1);
   });
 
   it('gives a successful attempt back to the address count', () => {
-    const throttle = new SignInThrottle({ perUsername: 100, perAddress: 2 });
+    const throttle = new SignInThrottle({ perUsername: 100, perAddress: 2 }, () => true);
     for (let n = 0; n < 10; n += 1) {
       expect(throttle.attempt('203.0.113.7', 'mine', 0)).toBe(0);
       throttle.succeeded('203.0.113.7', 'mine', 0);
@@ -134,7 +138,7 @@ describe('SignInThrottle', () => {
   });
 
   it('clears the address and username pair on success', () => {
-    const throttle = new SignInThrottle({ perUsername: 2, perAddress: 100 });
+    const throttle = new SignInThrottle({ perUsername: 2, perAddress: 100 }, () => true);
     throttle.attempt('203.0.113.7', 'admin', 0);
     throttle.attempt('203.0.113.7', 'admin', 0);
     // The third is let through and would start a delay for the fourth.
@@ -144,7 +148,7 @@ describe('SignInThrottle', () => {
   });
 
   it('does not let successes reset the address count between guesses', () => {
-    const throttle = new SignInThrottle({ perUsername: 100, perAddress: 2 });
+    const throttle = new SignInThrottle({ perUsername: 100, perAddress: 2 }, () => true);
     for (let round = 0; round < 3; round += 1) {
       // One guess at someone else's account, one correct sign-in to one's own.
       throttle.attempt('203.0.113.7', 'victim', 0);
@@ -153,5 +157,40 @@ describe('SignInThrottle', () => {
       }
     }
     expect(throttle.attempt('203.0.113.7', 'victim', 0)).toBeGreaterThan(0);
+  });
+
+  /** Fails from one address against a new username each time, waiting out every delay. */
+  const longestAddressDelay = (throttle: SignInThrottle, failures: number) => {
+    let now = 0;
+    let longest = 0;
+    for (let n = 0; n < failures; n += 1) {
+      const wait = throttle.attempt('203.0.113.7', `user-${n}`, now);
+      longest = Math.max(longest, wait);
+      now += wait;
+      if (wait > 0) expect(throttle.attempt('203.0.113.7', `user-${n}`, now)).toBe(0);
+    }
+    return longest;
+  };
+
+  it('never holds an address out for long while no proxy is trusted', () => {
+    const throttle = new SignInThrottle({ perUsername: 1_000, perAddress: 2 }, () => false);
+    expect(longestAddressDelay(throttle, 60)).toBe(UNTRUSTED_ADDRESS_MAX_DELAY_MS);
+  });
+
+  it('lets the address delay grow to its full ceiling once a proxy is trusted', () => {
+    const throttle = new SignInThrottle({ perUsername: 1_000, perAddress: 2 }, () => true);
+    expect(longestAddressDelay(throttle, 60)).toBeGreaterThan(UNTRUSTED_ADDRESS_MAX_DELAY_MS);
+  });
+
+  it('keeps the longer ceiling on one username from one address, trusted or not', () => {
+    const throttle = new SignInThrottle({ perUsername: 1, perAddress: 1_000 }, () => false);
+    let now = 0;
+    let longest = 0;
+    for (let n = 0; n < 40; n += 1) {
+      const wait = throttle.attempt('203.0.113.7', 'admin', now);
+      longest = Math.max(longest, wait);
+      now += wait;
+    }
+    expect(longest).toBeGreaterThan(UNTRUSTED_ADDRESS_MAX_DELAY_MS);
   });
 });

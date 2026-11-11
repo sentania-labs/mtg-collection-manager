@@ -318,8 +318,8 @@ describe('sign-in throttling', () => {
   let t: TestApp;
 
   // A fresh server per test, so one test's attempts do not count in the next.
-  async function start(limits: { perUsername: number; perAddress: number }) {
-    t = await startTestApp({ signInLimits: limits });
+  async function start(limits: { perUsername: number; perAddress: number }, trustProxy?: boolean) {
+    t = await startTestApp({ signInLimits: limits, trustProxy });
   }
 
   afterEach(async () => {
@@ -378,6 +378,31 @@ describe('sign-in throttling', () => {
     for (let n = 0; n < 4; n += 1) await attempt('admin', via('198.51.100.1'));
     expect((await attempt('admin', via('198.51.100.1'))).statusCode).toBe(429);
     expect((await attempt('admin', via('198.51.100.2'))).statusCode).toBe(401);
+  });
+
+  it('uses the proxy’s client address from the start when TRUST_PROXY says a proxy is in front', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 }, true);
+    const via = (address: string) => ({ headers: { 'x-forwarded-for': address } });
+    for (let n = 0; n < 20; n += 1) await attempt('admin', via('198.51.100.1'));
+    expect((await attempt('admin', via('198.51.100.1'))).statusCode).toBe(429);
+
+    const real = await t.client().request('POST', '/auth/login', t.admin, via('198.51.100.2'));
+    expect(real.statusCode).toBe(200);
+  });
+
+  it('lets a setting saved by an administrator override TRUST_PROXY, and keeps it through other changes', async () => {
+    await start({ perUsername: 3, perAddress: 1_000 }, true);
+    const admin = await t.adminClient();
+    const via = (address: string) => ({ headers: { 'x-forwarded-for': address } });
+
+    await admin.request('PUT', '/admin/settings/log.level', { value: 'warn' });
+    for (let n = 1; n <= 4; n += 1) await attempt('admin', via(`198.51.100.${n}`));
+    expect((await attempt('admin', via('198.51.100.1'))).statusCode).toBe(429);
+    expect((await attempt('admin', via('198.51.100.9'))).statusCode).toBe(401);
+
+    await admin.request('PUT', '/admin/settings/network.trust_proxy', { value: false });
+    for (let n = 1; n <= 4; n += 1) await attempt('someone', via(`198.51.100.${n}`));
+    expect((await attempt('someone', via('198.51.100.77'))).statusCode).toBe(429);
   });
 
   it('also slows an address that tries many usernames, and only that address', async () => {

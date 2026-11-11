@@ -85,7 +85,7 @@ export interface TestApp {
 }
 
 export async function startTestApp(
-  options: { signInLimits?: SignInLimits } = {},
+  options: { signInLimits?: SignInLimits; trustProxy?: boolean } = {},
 ): Promise<TestApp> {
   const database = await createTestDatabase();
   const admin: Credentials = { username: 'admin', password: generatePassword() };
@@ -94,6 +94,7 @@ export async function startTestApp(
     appSecret: randomBytes(32).toString('hex'),
     adminUsername: admin.username,
     adminPassword: admin.password,
+    trustProxy: options.trustProxy,
   };
 
   const prepared = await prepareDatabase(config);
@@ -104,6 +105,7 @@ export async function startTestApp(
     expectedMigration: latestVersion(prepared.migrations),
     logger: discardLogger(),
     signInLimits: options.signInLimits ?? { perUsername: 10_000, perAddress: 10_000 },
+    trustProxy: options.trustProxy,
   });
   await app.ready();
 

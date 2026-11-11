@@ -210,7 +210,7 @@ export const adminRoutes =
       },
       async (request) => {
         const values = await context.db.withActor(requireAuth(request).actor, (scope) =>
-          readSettings(scope.trx),
+          readSettings(scope.trx, context.startupSettings),
         );
         return {
           settings: Object.entries(SETTINGS).map(([key, definition]) => ({
@@ -246,7 +246,7 @@ export const adminRoutes =
             targetType: 'setting',
             targetId: key,
           });
-          return readSettings(scope.trx);
+          return readSettings(scope.trx, context.startupSettings);
         });
         context.onSettingsChanged(settings);
         return reply.code(204).send(null);

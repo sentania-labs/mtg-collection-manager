@@ -13,7 +13,21 @@ describe('loadConfig', () => {
       appSecret: valid.APP_SECRET,
       adminUsername: undefined,
       adminPassword: undefined,
+      trustProxy: undefined,
     });
+  });
+
+  it('reads TRUST_PROXY as true, false, or unset', () => {
+    expect(loadConfig({ ...valid, TRUST_PROXY: 'true' }).trustProxy).toBe(true);
+    expect(loadConfig({ ...valid, TRUST_PROXY: 'false' }).trustProxy).toBe(false);
+    expect(loadConfig({ ...valid, TRUST_PROXY: '' }).trustProxy).toBeUndefined();
+  });
+
+  it('rejects a TRUST_PROXY that is not true or false, without echoing it', () => {
+    expect(() => loadConfig({ ...valid, TRUST_PROXY: 'yes-please' })).toThrow(
+      /TRUST_PROXY must be true or false/,
+    );
+    expect(() => loadConfig({ ...valid, TRUST_PROXY: 'yes-please' })).not.toThrow(/yes-please/);
   });
 
   it('treats empty administrator variables as unset', () => {

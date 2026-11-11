@@ -35,12 +35,16 @@ export interface AppOptions {
   readonly logger: Logger;
   /** Failed sign-ins tolerated before delays begin. */
   readonly signInLimits?: SignInLimits;
+  /** The starting value of network.trust_proxy, from TRUST_PROXY. A stored setting wins. */
+  readonly trustProxy?: boolean | undefined;
 }
 
 /** What route modules need. */
 export interface ApiContext {
   readonly db: RuntimeDb;
   readonly sessionKey: Buffer;
+  /** Setting values the server started with, which stand in for defaults. */
+  readonly startupSettings: Partial<SettingValues>;
   readonly signInThrottle: SignInThrottle;
   /** Wrong current passwords per account on the change-password route. */
   readonly passwordThrottle: FailureThrottle;
@@ -137,13 +141,16 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     app.log.level = settings['log.level'];
     trustProxy = settings['network.trust_proxy'];
   };
-  applySettings(await readSettings(options.db.global));
+  const startupSettings: Partial<SettingValues> =
+    options.trustProxy === undefined ? {} : { 'network.trust_proxy': options.trustProxy };
+  applySettings(await readSettings(options.db.global, startupSettings));
 
   const signInLimits = options.signInLimits ?? DEFAULT_SIGN_IN_LIMITS;
   const context: ApiContext = {
     db: options.db,
     sessionKey: options.sessionKey,
-    signInThrottle: new SignInThrottle(signInLimits),
+    startupSettings,
+    signInThrottle: new SignInThrottle(signInLimits, () => trustProxy),
     passwordThrottle: new FailureThrottle({
       freeFailures: signInLimits.perUsername,
       baseDelayMs: 1_000,

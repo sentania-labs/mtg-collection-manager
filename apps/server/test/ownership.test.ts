@@ -356,6 +356,29 @@ describe('ownership enforcement', () => {
     });
   });
 
+  describe('settings with a startup value', () => {
+    it('uses the startup value until an administrator saves one, then the saved value', async () => {
+      // Its own installation: the saved setting stays in the database.
+      const own = await startTestApp();
+      try {
+        const key = 'network.trust_proxy';
+        const row = await own.database.asOwner((client) =>
+          client.query<{ id: string }>("SELECT id FROM app_user WHERE role = 'admin'"),
+        );
+        const owner: Actor = { userId: row.rows[0]?.id ?? '' };
+        expect((await readSettings(own.db.global))[key]).toBe(false);
+        expect((await readSettings(own.db.global, { [key]: true }))[key]).toBe(true);
+
+        await own.db.withActor(owner, (s) => writeSetting(s, key, false));
+        expect((await readSettings(own.db.global, { [key]: true }))[key]).toBe(false);
+        await own.db.withActor(owner, (s) => writeSetting(s, key, true));
+        expect((await readSettings(own.db.global, { [key]: false }))[key]).toBe(true);
+      } finally {
+        await own.close();
+      }
+    });
+  });
+
   describe('sign-in lookup', () => {
     it('is the only thing the application role can do without an actor', async () => {
       expect(await t.db.loginLookup('alice')).toMatchObject({ id: alice.userId });

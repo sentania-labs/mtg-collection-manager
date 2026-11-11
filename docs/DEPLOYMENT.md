@@ -16,8 +16,9 @@ these, and says which one is missing.
 | `APP_SECRET` | At least 32 characters. Keys sign-in sessions. Changing it signs everyone out. Generate with `openssl rand -hex 32` |
 | `ADMIN_USERNAME` | The first administrator. Read once, on the first start |
 | `ADMIN_PASSWORD` | At least 12 characters. Read once, on the first start |
+| `TRUST_PROXY` | Optional. `true` when a reverse proxy is in front. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
 
-These four are the only environment variables the server reads. Once an
+These five are the only environment variables the server reads. Once an
 administrator exists, `ADMIN_USERNAME` and `ADMIN_PASSWORD` are never read
 again and can be removed.
 
@@ -28,7 +29,7 @@ through `GET` and `PUT /api/v1/admin/settings`:
 |---|---|---|
 | `session.lifetime_hours` | 720 | How long a sign-in lasts |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error` |
-| `network.trust_proxy` | `false` | `true` when a reverse proxy sits in front. See below |
+| `network.trust_proxy` | `false`, or `TRUST_PROXY` | `true` when a reverse proxy sits in front. See below |
 
 ## Docker Compose
 
@@ -61,7 +62,8 @@ helm install arcana deploy/helm/arcana \
 
 With GitOps, keep secrets out of the values: create a Secret yourself holding
 `DATABASE_URL`, `APP_SECRET`, `ADMIN_USERNAME` and `ADMIN_PASSWORD`, and set
-`secret.existingSecret` to its name.
+`secret.existingSecret` to its name. The chart sets `TRUST_PROXY` itself; see
+[Behind a reverse proxy](#behind-a-reverse-proxy).
 
 For a trial, `postgresql.enabled=true` adds a single PostgreSQL instance with
 a persistent volume. Set `postgresql.password` (letters and digits), or add
@@ -78,21 +80,30 @@ run on a cluster.
 ## Behind a reverse proxy
 
 Arcana expects to sit behind a reverse proxy or ingress that terminates TLS.
-Until an administrator says so, it does not believe the `X-Forwarded-*` headers:
-a client that reaches the server directly could set them to anything. Once a
-proxy is in front, sign in and set `network.trust_proxy` to `true`:
+It believes the `X-Forwarded-*` headers only when told a proxy is in front: a
+client that reaches the server directly could set them to anything.
+
+- **Helm:** with `ingress.enabled=true` the chart sets `TRUST_PROXY=true`. Set
+  `ingress.trustProxy=false` to start without it.
+- **Compose:** put `TRUST_PROXY=true` in `.env` when a proxy is in front.
+- **Anything else:** set the `TRUST_PROXY` environment variable to `true`.
+
+`TRUST_PROXY` is only the starting value of the `network.trust_proxy` setting.
+An administrator can change that setting while the server runs, and a value
+saved there wins over `TRUST_PROXY` from then on, including after a restart:
 
 ```sh
 curl -b cookies.txt -X PUT http://127.0.0.1:8080/api/v1/admin/settings/network.trust_proxy \
-  -H 'content-type: application/json' -d '{"value": true}'
+  -H 'content-type: application/json' -d '{"value": false}'
 ```
 
-The setting takes effect immediately. With it on, Arcana reads the public
-scheme, host and client address from the headers, and uses them to mark the
-session cookie `Secure`, to reject cross-site requests, and to throttle
-sign-in attempts per client address. With it off, the session cookie is not
-marked `Secure` and every client appears to come from the proxy's address, so
-one person's failed sign-ins slow everyone's.
+Unset, with nothing saved, the headers are not believed. The setting takes
+effect immediately. When believed, Arcana reads the public scheme, host and
+client address from the headers, and uses them to mark the session cookie
+`Secure`, to reject cross-site requests, and to throttle sign-in attempts per
+client address. When not believed, the session cookie is not marked `Secure`
+and every client behind the proxy appears to come from the proxy's own
+address.
 
 The proxy must pass the public host through, in `Host` or `X-Forwarded-Host`.
 If it does not, Arcana sees a browser at `https://arcana.example` talking to
@@ -109,21 +120,30 @@ location / {
 }
 ```
 
-Do not turn the setting on, or leave the port reachable, unless the proxy is
-the only way in: a client that reaches the server directly could then pick its
-own address and sidestep the throttling. With Compose,
+Do not trust the headers, or leave the port reachable, unless the proxy is the
+only way in: a client that reaches the server directly could then pick its own
+address and sidestep the throttling. With Compose,
 `ARCANA_LISTEN=127.0.0.1:8080` keeps the port on the host for a proxy running
 there.
 
 ### Sign-in throttling
 
 Only failed sign-ins count. A client address that fails five times against one
-username, or twenty times in all, is answered with 429 and a `Retry-After`
-that doubles with each further failure, up to fifteen minutes. A correct
-sign-in clears the count for that address and username. The count is per
-address and username, so someone guessing at an account never keeps its owner
-from signing in from elsewhere. Counts are held in memory, forgotten fifteen minutes after
-the last delay ends, and reset when the server restarts.
+username is answered with 429 and a `Retry-After` that doubles with each
+further failure, up to fifteen minutes; so is an address that fails twenty
+times in all, whatever the usernames. A correct sign-in clears the count for
+that address and username. The count is per address, so someone guessing at an
+account never keeps its owner from signing in from elsewhere.
+
+While the headers are not believed, every client behind a proxy shares the
+proxy's address, so those counts are shared too. To keep one person from
+holding everyone out, the delay for the address as a whole is then capped at
+30 seconds. The delay for one username from that address is not: someone
+failing against `admin` can delay the administrator's own sign-in for up to
+fifteen minutes. Set `TRUST_PROXY` when a proxy is in front.
+
+Counts are held in memory, forgotten fifteen minutes after the last delay
+ends, and reset when the server restarts.
 
 ## Database role
 
