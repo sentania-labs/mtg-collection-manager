@@ -58,7 +58,7 @@ pnpm run typecheck
 pnpm run test:unit
 ```
 
-Integration tests run against a real PostgreSQL. Point `TEST_DATABASE_URL` at a disposable server, as its superuser; the tests create their own non-superuser role and databases and remove them afterwards:
+Integration tests run against a real PostgreSQL. Point `TEST_DATABASE_URL` at a disposable server, as its superuser; the tests create their own non-superuser role and databases, drop the databases afterwards, and leave the role (`arcana_test_owner`) and the `arcana_app` role the migrations create in place:
 
 ```sh
 docker run --rm -d --name arcana-test-pg -e POSTGRES_PASSWORD="$(openssl rand -hex 16)" -p 127.0.0.1:55432:5432 postgres:17-alpine
