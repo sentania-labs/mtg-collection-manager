@@ -114,7 +114,11 @@ With one or more hops, Arcana reads the public scheme, host and client
 address from the headers, and uses them to mark the session cookie `Secure`,
 to reject cross-site requests, and to throttle sign-in attempts per client
 address. With `0`, the session cookie is not marked `Secure` and every client
-behind the proxy appears to come from the proxy's own address.
+behind the proxy appears to come from the proxy's own address, so anyone
+failing sign-ins for one username can delay that username's sign-in for
+everyone, the owner included (see [Sign-in throttling](#sign-in-throttling)).
+Helm sets the hop count for you with the ingress enabled; a Compose install
+behind a proxy must set `TRUSTED_PROXY_HOPS` by hand.
 
 The proxy must pass the public host through, in `Host` or `X-Forwarded-Host`.
 If it does not, Arcana sees a browser at `https://arcana.example` talking to
