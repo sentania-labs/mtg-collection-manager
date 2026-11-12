@@ -129,6 +129,12 @@ export const SAMPLE_CARDS = [
 
 export async function setupMockApi(page: Page, authed = true): Promise<void> {
   let isSignedIn = authed;
+  let fixedRow3: Record<string, unknown> | null = null;
+  const lotEdits = new Map<string, { quantity?: number; locationId?: string | null }>();
+  const locationNames: Record<string, string> = {
+    '018f1a23-loc1-789a-bcde-f0123456789a': 'Legacy binder',
+    '018f1a23-loc2-789a-bcde-f0123456789a': 'Bant deck box',
+  };
 
   await page.route('**/api/v1/**', async (route) => {
     const url = new URL(route.request().url());
@@ -407,6 +413,29 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
         },
       ];
 
+      const applyEdits = <L extends { id: string; quantity: number; location: unknown }>(
+        lots: L[],
+      ): L[] =>
+        lots
+          .map((l) => {
+            const edit = lotEdits.get(l.id);
+            if (!edit) return l;
+            return {
+              ...l,
+              quantity: edit.quantity ?? l.quantity,
+              location:
+                edit.locationId === undefined
+                  ? l.location
+                  : edit.locationId
+                    ? { id: edit.locationId, name: locationNames[edit.locationId] ?? 'Other' }
+                    : null,
+            };
+          })
+          .filter((l) => l.quantity > 0);
+      const editedFowLots = applyEdits(fowLots);
+      const editedSolitudeLots = applyEdits(solitudeLots);
+      const sumQty = (lots: { quantity: number }[]) => lots.reduce((a, l) => a + l.quantity, 0);
+
       const allCollectionCards = [
         {
           oracleId: '956381ba-0000-0000-0000-000000000001',
@@ -415,11 +444,11 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
           manaCost: '{3}{U}{U}',
           cmc: 5,
           colors: ['U'],
-          quantity: 3,
-          ownedTotal: 3,
+          quantity: sumQty(editedFowLots),
+          ownedTotal: sumQty(editedFowLots),
           value: '282.00',
-          lotCount: 2,
-          lots: fowLots,
+          lotCount: editedFowLots.length,
+          lots: editedFowLots,
         },
         {
           oracleId: 'dcb9c2a7-0000-0000-0000-000000000002',
@@ -428,15 +457,15 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
           manaCost: '{3}{W}{W}',
           cmc: 5,
           colors: ['W'],
-          quantity: 4,
-          ownedTotal: 4,
+          quantity: sumQty(editedSolitudeLots),
+          ownedTotal: sumQty(editedSolitudeLots),
           value: '152.00',
-          lotCount: 1,
-          lots: solitudeLots,
+          lotCount: editedSolitudeLots.length,
+          lots: editedSolitudeLots,
         },
       ];
 
-      const allLots = [...fowLots, ...solitudeLots];
+      const allLots = [...editedFowLots, ...editedSolitudeLots];
       const matchedCards = q
         ? allCollectionCards.filter((c) => c.name.toLowerCase().includes(q))
         : allCollectionCards;
@@ -485,6 +514,10 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
       if (!fowCard || !fowPr0) {
         throw new Error('SAMPLE_CARDS fixture missing required printings');
       }
+      const prior = lotEdits.get(lotId ?? '') ?? {};
+      if (data['quantity'] !== undefined) prior.quantity = Number(data['quantity']);
+      if (data['locationId'] !== undefined) prior.locationId = data['locationId'] as string | null;
+      lotEdits.set(lotId ?? '', prior);
       const targetLocId =
         data['locationId'] !== undefined
           ? (data['locationId'] as string | null)
@@ -560,6 +593,81 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ imports: [] }),
+      });
+    }
+
+    if (/^\/api\/v1\/imports\/[^/]+\/rows\/3$/.test(path) && method === 'PATCH') {
+      const fixed = {
+        import: {
+          id: '018f1a23-imp1-789a-bcde-f0123456789a',
+          number: null,
+          status: 'preview',
+          format: 'manabox_csv',
+          filename: 'upload.csv',
+          mode: 'add',
+          location: null,
+          summary: {
+            lines: 4,
+            new: 3,
+            merge: 1,
+            unchanged: 0,
+            combined: 0,
+            needsPrinting: 0,
+            problem: 0,
+            cardsAdded: 6,
+            cardsRemoved: 0,
+            delta: 6,
+            lotsChanged: 4,
+            collectionBefore: 7,
+            collectionAfter: 13,
+          },
+          duplicateOf: null,
+          createdAt: '2026-01-01T00:00:00Z',
+          committedAt: null,
+          undoneAt: null,
+        },
+        row: {
+          line: 3,
+          text: 'Force of Will,,,normal,1,near_mint,en',
+          file: {
+            name: 'Force of Will',
+            set: '',
+            collectorNumber: '',
+            quantity: '1',
+            finish: 'normal',
+            condition: 'near_mint',
+            language: 'en',
+          },
+          status: 'new',
+          combinedInto: null,
+          card: { oracleId: '956381ba-0000-0000-0000-000000000001', name: 'Force of Will' },
+          printing: {
+            printingId: '956381ba-pr01-0000-0000-000000000001',
+            set: { code: 'ALL', name: 'Alliances' },
+            collectorNumber: '28',
+            lang: 'en',
+            releasedAt: '1996-06-10',
+            finishes: ['nonfoil'],
+          },
+          finish: 'nonfoil',
+          condition: 'NM',
+          language: 'en',
+          quantity: 1,
+          issue: null,
+          message: null,
+          suggestion: null,
+          fix: { printingId: '956381ba-pr01-0000-0000-000000000001' },
+          lotId: null,
+          owned: 0,
+          effectiveQuantity: 1,
+          delta: 1,
+        },
+      } as { import: unknown; row: Record<string, unknown> };
+      fixedRow3 = fixed.row;
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify(fixed),
       });
     }
 
@@ -663,7 +771,7 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
               effectiveQuantity: 1,
               delta: 0,
             },
-          ],
+          ].map((r) => (fixedRow3 && r.line === fixedRow3['line'] ? fixedRow3 : r)),
           hasMore: false,
         }),
       });

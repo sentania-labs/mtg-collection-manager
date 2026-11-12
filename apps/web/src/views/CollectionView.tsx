@@ -141,7 +141,7 @@ export const CollectionView: React.FC = () => {
   }, []);
 
   // Fetch collection data when filters change
-  const fetchCollection = async (isLoadMore = false) => {
+  const fetchCollection = async (isLoadMore = false, silent = false) => {
     if (abortRef.current) {
       abortRef.current.abort();
     }
@@ -151,7 +151,7 @@ export const CollectionView: React.FC = () => {
 
     if (isLoadMore) {
       setLoadingMore(true);
-    } else {
+    } else if (!silent) {
       setLoading(true);
     }
     setError(null);
@@ -228,48 +228,7 @@ export const CollectionView: React.FC = () => {
     if (newQty < 0) return;
     try {
       await api.updateCollectionLot(lot.id, { quantity: newQty });
-      // Update local state without full reload
-      setData((prev) => {
-        if (!prev) return null;
-        if (prev.group === 'card') {
-          const updatedCards = prev.cards
-            .map((card) => {
-              const updatedLots = card.lots
-                .map((l) => (l.id === lot.id ? { ...l, quantity: newQty } : l))
-                .filter((l) => l.quantity > 0);
-              const cardQty = updatedLots.reduce((acc, l) => acc + l.quantity, 0);
-              const cardOwned = card.ownedTotal + (newQty - lot.quantity);
-              return {
-                ...card,
-                quantity: cardQty,
-                ownedTotal: Math.max(0, cardOwned),
-                lots: updatedLots,
-              };
-            })
-            .filter((c) => c.quantity > 0 || c.lots.length > 0);
-
-          return {
-            ...prev,
-            cards: updatedCards,
-            collection: {
-              ...prev.collection,
-              cards: prev.collection.cards + (newQty - lot.quantity),
-            },
-          };
-        } else {
-          const updatedLots = prev.lots
-            .map((l) => (l.id === lot.id ? { ...l, quantity: newQty } : l))
-            .filter((l) => l.quantity > 0);
-          return {
-            ...prev,
-            lots: updatedLots,
-            collection: {
-              ...prev.collection,
-              cards: prev.collection.cards + (newQty - lot.quantity),
-            },
-          };
-        }
-      });
+      await fetchCollection(false, true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not change quantity.');
     }
@@ -278,26 +237,10 @@ export const CollectionView: React.FC = () => {
   // Lot location change
   const handleLotLocationChange = async (lot: CollectionLot, locId: string) => {
     try {
-      const res = await api.updateCollectionLot(lot.id, {
+      await api.updateCollectionLot(lot.id, {
         locationId: locId ? locId : null,
       });
-      setData((prev) => {
-        if (!prev) return null;
-        if (prev.group === 'card') {
-          return {
-            ...prev,
-            cards: prev.cards.map((card) => ({
-              ...card,
-              lots: card.lots.map((l) => (l.id === lot.id ? res.lot : l)),
-            })),
-          };
-        } else {
-          return {
-            ...prev,
-            lots: prev.lots.map((l) => (l.id === lot.id ? res.lot : l)),
-          };
-        }
-      });
+      await fetchCollection(false, true);
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not move lot.');
     }

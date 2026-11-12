@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   api,
+  ApiError,
   type ImportItem,
   type ImportRow,
   type LocationItem,
@@ -112,6 +113,21 @@ export const ImportView: React.FC = () => {
       });
   };
 
+  const loadAllRows = async (id: string): Promise<ImportRow[]> => {
+    const all: ImportRow[] = [];
+    for (;;) {
+      const page = await api.listImportRows(id, { show: 'all', limit: 500, offset: all.length });
+      all.push(...page.rows);
+      if (!page.hasMore || page.rows.length === 0) return all;
+    }
+  };
+
+  const refreshPreview = async (id: string) => {
+    const [res, allRows] = await Promise.all([api.getImport(id), loadAllRows(id)]);
+    setCurrentImport(res.import);
+    setRows(allRows);
+  };
+
   // Step 1: File selection
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -149,13 +165,13 @@ export const ImportView: React.FC = () => {
       setDuplicateWarningDismissed(false);
 
       // Load preview rows
-      const rowsRes = await api.listImportRows(res.import.id, { show: 'all', limit: 500 });
-      setRows(rowsRes.rows);
+      const allRows = await loadAllRows(res.import.id);
+      setRows(allRows);
       setFilter('all');
       setStep(2);
 
       // Preload candidate printings for any lines needing printing selection
-      for (const r of rowsRes.rows) {
+      for (const r of allRows) {
         if (r.status === 'needs_printing') {
           void api
             .getRowPrintings(res.import.id, r.line)
@@ -180,8 +196,7 @@ export const ImportView: React.FC = () => {
       const res = await api.updateImport(currentImport.id, { mode: 'set' });
       setCurrentImport(res.import);
       setMode('set');
-      const rowsRes = await api.listImportRows(res.import.id, { show: 'all', limit: 500 });
-      setRows(rowsRes.rows);
+      setRows(await loadAllRows(res.import.id));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not change import mode.');
     } finally {
@@ -206,7 +221,7 @@ export const ImportView: React.FC = () => {
     try {
       const res = await api.fixImportRow(currentImport.id, line, { printingId });
       setCurrentImport(res.import);
-      setRows((prev) => prev.map((r) => (r.line === line ? res.row : r)));
+      setRows(await loadAllRows(res.import.id));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not assign printing.');
     }
@@ -228,7 +243,7 @@ export const ImportView: React.FC = () => {
     try {
       const res = await api.fixImportRow(currentImport.id, row.line, fixPayload);
       setCurrentImport(res.import);
-      setRows((prev) => prev.map((r) => (r.line === row.line ? res.row : r)));
+      setRows(await loadAllRows(res.import.id));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not apply suggestion.');
     }
@@ -246,7 +261,7 @@ export const ImportView: React.FC = () => {
         language: null,
       });
       setCurrentImport(res.import);
-      setRows((prev) => prev.map((r) => (r.line === line ? res.row : r)));
+      setRows(await loadAllRows(res.import.id));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not undo fix.');
     }
@@ -267,6 +282,13 @@ export const ImportView: React.FC = () => {
       setStep(3);
       loadHistory();
     } catch (err: unknown) {
+      if (err instanceof ApiError && err.code === 'preview_changed') {
+        try {
+          await refreshPreview(currentImport.id);
+        } catch {
+          // The message below still tells the user to review the preview again.
+        }
+      }
       setError(err instanceof Error ? err.message : 'Could not commit import.');
     } finally {
       setBusy(false);
@@ -590,7 +612,7 @@ export const ImportView: React.FC = () => {
 
           {/* Summary status text */}
           <div className="sum" role="status" style={{ margin: '8px 0' }}>
-            <b>{rows.length}</b> lines read ·{' '}
+            <b>{summary.lines}</b> lines read ·{' '}
             <span className="ok">
               <b>{summary.new}</b> new
             </span>{' '}
@@ -625,7 +647,7 @@ export const ImportView: React.FC = () => {
                   setFilter('all');
                 }}
               >
-                All {rows.length}
+                All {summary.lines}
               </button>
               <button
                 type="button"
@@ -843,7 +865,9 @@ export const ImportView: React.FC = () => {
                                     ? row.suggestion.name
                                     : row.suggestion.kind === 'finish'
                                       ? FINISH_NAMES[row.suggestion.finish]
-                                      : row.suggestion.kind}
+                                      : row.suggestion.kind === 'condition'
+                                        ? CONDITION_NAMES[row.suggestion.condition]
+                                        : row.suggestion.language}
                                 </button>
                               </>
                             ) : (
