@@ -38,6 +38,13 @@ export const TABLES: Record<string, TableClass> = {
   printing_migration: 'read-only',
   // The record of each sync, and the way an administrator asks for one.
   catalog_sync: 'installation',
+  // Inventory: what each account owns, where, and how it got there.
+  location: 'owner-scoped',
+  inventory_lot: 'owner-scoped',
+  physical_copy: 'owner-scoped',
+  inventory_ledger: 'owner-scoped',
+  import_batch: 'owner-scoped',
+  import_row: 'owner-scoped',
 };
 
 const OWNER_POLICY = '(owner_id = app_actor_id())';
@@ -227,7 +234,9 @@ async function count(scope: ActorScope, table: string, id: string): Promise<numb
  * Proves isolation for one owner-scoped table using deliberately unfiltered
  * SQL: no `WHERE owner_id`, exactly the mistake row-level security has to
  * survive. `seed` inserts a row owned by the scope's actor and returns its id;
- * `insertFor` tries to insert a row owned by the given account.
+ * `insertFor` tries to insert a row owned by the given account. `deletable`
+ * is false for a table nobody may delete from: the attempt must then be
+ * refused outright, whoever's row it is aimed at.
  */
 export async function probeOwnerIsolation(options: {
   db: RuntimeDb;
@@ -237,6 +246,7 @@ export async function probeOwnerIsolation(options: {
   bob: Actor;
   seed: (scope: ActorScope) => Promise<string>;
   insertFor: (scope: ActorScope, ownerId: string) => Promise<unknown>;
+  deletable?: boolean;
 }): Promise<void> {
   const { db, table, alice, bob } = options;
   const tableRef = sql.table(table);
@@ -255,10 +265,13 @@ export async function probeOwnerIsolation(options: {
   expect(new Set(visible.rows.map((r) => r.owner_id))).toEqual(new Set([bob.userId]));
 
   // Bob cannot delete Alice's row.
-  const deleted = await db.withActor(bob, (s) =>
-    sql`DELETE FROM ${tableRef} WHERE id = ${aliceRow}`.execute(s.trx),
-  );
-  expect(deleted.numAffectedRows ?? 0n).toBe(0n);
+  const deleteAlices = () =>
+    db.withActor(bob, (s) => sql`DELETE FROM ${tableRef} WHERE id = ${aliceRow}`.execute(s.trx));
+  if (options.deletable ?? true) {
+    expect((await deleteAlices()).numAffectedRows ?? 0n).toBe(0n);
+  } else {
+    await expect(deleteAlices()).rejects.toThrow(/permission denied/);
+  }
   expect(await db.withActor(alice, (s) => count(s, table, aliceRow))).toBe(1);
 
   // Bob cannot create a row that belongs to Alice.

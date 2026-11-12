@@ -1,0 +1,16 @@
+1 Oko, Thief of Crowns (ELD) 197
+4 Force of Will (ALL) 28
+2 Force of Will (EMA) 49 *F*
+1 Fire / Ice (MH2) 290 *E*
+4 Delver of Secrets / Insectile Aberration (ISD) 51
+3 Null Rod
+2 Stony Silence (MM3) 25 #Sideboard #!Hate
+4 Urza's Saga (MH2) 259
+1 Liliana, Dreadhorde General (WAR) 97★ *F*
+2 Force of Negation
+
+SIDEBOARD:
+2 Force of Vigor (MH1) 164
+1 Lim-Dûl's Vault (ALL)
+3 Force of Wil (EMA) 49
+Black Lotus

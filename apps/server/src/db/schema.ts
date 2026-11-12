@@ -1,4 +1,19 @@
-import type { LegalityStatus, UserRole } from '@arcana/domain';
+import type {
+  Condition,
+  Finish,
+  ImportFormat,
+  ImportIssue,
+  ImportMode,
+  ImportRowStatus,
+  ImportSuggestion,
+  ImportSummary,
+  LedgerReason,
+  LegalityStatus,
+  LineFix,
+  LocationKind,
+  ParsedLine,
+  UserRole,
+} from '@arcana/domain';
 import type { ColumnType, Generated } from 'kysely';
 
 type Timestamp = ColumnType<Date, Date | undefined, Date>;
@@ -166,6 +181,109 @@ export interface CatalogSyncTable {
   error: ColumnType<string | null, never, never>;
 }
 
+// ---------------------------------------------------------------------------
+// Inventory. Owner-scoped: every table has owner_id and is only ever reached
+// through an ActorScope.
+// ---------------------------------------------------------------------------
+
+export interface LocationTable {
+  id: Generated<string>;
+  owner_id: string;
+  name: string;
+  kind: ColumnType<LocationKind, LocationKind | undefined, LocationKind>;
+  parent_id: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface InventoryLotTable {
+  id: Generated<string>;
+  owner_id: string;
+  printing_id: string;
+  finish: Finish;
+  condition: Condition;
+  language: string;
+  location_id: string | null;
+  quantity: number;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface PhysicalCopyTable {
+  id: Generated<string>;
+  owner_id: string;
+  lot_id: string;
+  label: string;
+  note: string | null;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+}
+
+export interface InventoryLedgerTable {
+  id: Generated<string>;
+  owner_id: string;
+  lot_id: string;
+  delta: number;
+  reason: LedgerReason;
+  import_batch_id: string | null;
+  created_at: Timestamp;
+}
+
+export type ImportBatchStatus = 'preview' | 'committed' | 'undone';
+
+/** What a committed import did, kept with the counts of its last preview. */
+export interface ImportBatchSummary extends ImportSummary {
+  /** Cards in the collection before and after, as the preview showed them. */
+  collectionBefore: number;
+  collectionAfter: number;
+  /** Lines left out when the batch was committed. Absent on a preview. */
+  skipped?: number;
+  /** Distinct printings the commit touched. Absent on a preview. */
+  printings?: number;
+}
+
+export interface ImportBatchTable {
+  id: Generated<string>;
+  owner_id: string;
+  number: number | null;
+  source_format: ImportFormat;
+  filename: string | null;
+  file_sha256: string;
+  mode: ImportMode;
+  location_id: string | null;
+  status: ColumnType<ImportBatchStatus, ImportBatchStatus | undefined, ImportBatchStatus>;
+  /** jsonb. Written as a JSON string, read back as the parsed value. */
+  summary: ColumnType<ImportBatchSummary, string | undefined, string>;
+  created_at: Timestamp;
+  committed_at: NullableTimestamp;
+  undone_at: NullableTimestamp;
+}
+
+export interface ImportRowTable {
+  id: Generated<string>;
+  owner_id: string;
+  batch_id: string;
+  line_no: number;
+  raw: ColumnType<ParsedLine, string, never>;
+  fix: ColumnType<LineFix, string | undefined, string>;
+  oracle_id: string | null;
+  candidates: ColumnType<string[], string[] | undefined, string[]>;
+  printing_id: string | null;
+  finish: Finish | null;
+  condition: Condition | null;
+  language: string | null;
+  quantity: number | null;
+  issue: ImportIssue | null;
+  message: string | null;
+  suggestion: ColumnType<ImportSuggestion | null, string | null, string | null>;
+  status: ImportRowStatus;
+  combined_into: number | null;
+  lot_id: string | null;
+  lot_quantity_before: number | null;
+  effective_quantity: number | null;
+  delta: ColumnType<number, number | undefined, number>;
+}
+
 export interface Database {
   app_user: AppUserTable;
   session: SessionTable;
@@ -177,6 +295,12 @@ export interface Database {
   printing: PrintingTable;
   printing_migration: PrintingMigrationTable;
   catalog_sync: CatalogSyncTable;
+  location: LocationTable;
+  inventory_lot: InventoryLotTable;
+  physical_copy: PhysicalCopyTable;
+  inventory_ledger: InventoryLedgerTable;
+  import_batch: ImportBatchTable;
+  import_row: ImportRowTable;
 }
 
 /** Tables that hold no account's data and may be read without an actor. */

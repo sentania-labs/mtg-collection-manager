@@ -1,0 +1,270 @@
+import { describe, expect, it } from 'vitest';
+import { parseCsv } from './csv.js';
+import { MAX_IMPORT_LINES, parseImport, type ParsedLine } from './parse.js';
+
+const MANABOX_HEADER =
+  'Binder Name,Binder Type,Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,Altered,Signed,Condition,Language,Proxy,Purchase price currency,Added';
+const MOXFIELD_HEADER =
+  '"Count","Tradelist Count","Name","Edition","Condition","Language","Foil","Tags","Last Modified","Collector Number","Alter","Proxy","Purchase Price"';
+
+function lines(text: string, format: Parameters<typeof parseImport>[1] = 'auto'): ParsedLine[] {
+  const outcome = parseImport(text, format);
+  if (!outcome.ok) throw new Error(`did not parse: ${outcome.reason}`);
+  return [...outcome.lines];
+}
+
+describe('parseCsv', () => {
+  it('splits records and fields', () => {
+    expect(parseCsv('a,b,c\n1,2,3\n').map((record) => record.fields)).toEqual([
+      ['a', 'b', 'c'],
+      ['1', '2', '3'],
+    ]);
+  });
+
+  it('keeps commas, quotes and line breaks that are inside quotes', () => {
+    const records = parseCsv('name,note\n"Oko, Thief of Crowns","said ""hi""\nthen left"\nx,y');
+    expect(records.map((record) => record.fields)).toEqual([
+      ['name', 'note'],
+      ['Oko, Thief of Crowns', 'said "hi"\nthen left'],
+      ['x', 'y'],
+    ]);
+  });
+
+  it('numbers each record by the line it starts on, and keeps its text', () => {
+    const records = parseCsv('h\n"two\nlines"\n\nlast');
+    expect(records.map((record) => record.line)).toEqual([1, 2, 5]);
+    expect(records[1]?.text).toBe('"two\nlines"');
+  });
+
+  it('reads LF, CRLF and CR line ends, and a file with no final line end', () => {
+    for (const end of ['\n', '\r\n', '\r']) {
+      expect(parseCsv(`a,b${end}1,2`).map((record) => record.fields)).toEqual([
+        ['a', 'b'],
+        ['1', '2'],
+      ]);
+    }
+  });
+
+  it('leaves out lines with nothing on them, and keeps empty fields', () => {
+    expect(parseCsv('a,,c\n\n  \n,,\n').map((record) => record.fields)).toEqual([
+      ['a', '', 'c'],
+      ['', '', ''],
+    ]);
+  });
+
+  it('treats a quote in the middle of a field as a character', () => {
+    expect(parseCsv('5" tall,x').map((record) => record.fields)).toEqual([['5" tall', 'x']]);
+  });
+});
+
+describe('ManaBox CSV', () => {
+  const file = [
+    MANABOX_HEADER,
+    'Legacy,binder,Force of Will,ALL,Alliances,28,normal,uncommon,2,41037,9A879B60-4381-447D-8A5A-8E0B6A1D49CA,67.40,false,false,false,near_mint,en,false,USD,2026-01-04T18:04:11.250Z',
+    'Legacy,binder,"Oko, Thief of Crowns",ELD,Throne of Eldraine,197,foil,mythic,1,41074,3462a3d0-5552-49fa-9eb7-100960c55891,7.05,false,true,false,light_played,ja,true,USD,2026-01-05T18:04:11.250Z',
+  ].join('\n');
+
+  it('is recognised by its headings, and its columns found by name', () => {
+    const outcome = parseImport(file);
+    expect(outcome).toMatchObject({ ok: true, format: 'manabox' });
+    const [first, second] = lines(file);
+    expect(first).toMatchObject({
+      lineNo: 2,
+      name: 'Force of Will',
+      setCode: 'ALL',
+      collectorNumber: '28',
+      scryfallId: '9a879b60-4381-447d-8a5a-8e0b6a1d49ca',
+      quantity: '2',
+      finish: 'normal',
+      condition: 'near_mint',
+      language: 'en',
+      proxy: false,
+      unreadable: false,
+    });
+    expect(second).toMatchObject({
+      lineNo: 3,
+      name: 'Oko, Thief of Crowns',
+      finish: 'foil',
+      condition: 'light_played',
+      language: 'ja',
+      proxy: true,
+    });
+  });
+
+  it('keeps the columns nothing reads yet, by their heading', () => {
+    const [, second] = lines(file);
+    expect(second?.extra).toMatchObject({
+      'Binder Name': 'Legacy',
+      'Binder Type': 'binder',
+      Altered: 'true',
+      'Purchase price': '7.05',
+    });
+  });
+
+  it('reads the older and shorter headings too, in any order', () => {
+    const older =
+      'Quantity,Name,Set code,Collector number,Foil,Condition,Language\n3,Null Rod,WTH,154,normal,excellent,en';
+    expect(parseImport(older)).toMatchObject({ ok: true, format: 'manabox' });
+    expect(lines(older)[0]).toMatchObject({
+      name: 'Null Rod',
+      quantity: '3',
+      setCode: 'WTH',
+      scryfallId: '',
+      proxy: false,
+    });
+  });
+
+  it('keeps the line as it was in the file', () => {
+    expect(lines(file)[1]?.text).toContain('"Oko, Thief of Crowns",ELD');
+  });
+});
+
+describe('Moxfield CSV', () => {
+  const file = [
+    MOXFIELD_HEADER,
+    '"2","2","Force of Will","all","Near Mint","English","","","2026-02-02 03:43:11.113000","28","False","False",""',
+    '"1","0","Fire // Ice","mh2","Good (Lightly Played)","Japanese","etched","cube,edh","2026-02-03 03:43:12.113000","290","True","True","0.27"',
+  ].join('\r\n');
+
+  it('is recognised by its headings', () => {
+    expect(parseImport(file)).toMatchObject({ ok: true, format: 'moxfield' });
+    const [first, second] = lines(file);
+    expect(first).toMatchObject({
+      lineNo: 2,
+      name: 'Force of Will',
+      setCode: 'all',
+      collectorNumber: '28',
+      quantity: '2',
+      finish: '',
+      condition: 'Near Mint',
+      language: 'English',
+      proxy: false,
+    });
+    expect(second).toMatchObject({
+      name: 'Fire // Ice',
+      finish: 'etched',
+      condition: 'Good (Lightly Played)',
+      proxy: true,
+      extra: { Tags: 'cube,edh', Alter: 'True', 'Tradelist Count': '0' },
+    });
+  });
+});
+
+describe('card list', () => {
+  it('reads a quantity and a name, with or without a printing', () => {
+    expect(lines('4 Brainstorm\n4x Ponder\n2 Force of Will (EMA) 49\n1 Null Rod (WTH)')).toEqual([
+      expect.objectContaining({ lineNo: 1, quantity: '4', name: 'Brainstorm', setCode: '' }),
+      expect.objectContaining({ lineNo: 2, quantity: '4', name: 'Ponder' }),
+      expect.objectContaining({
+        lineNo: 3,
+        quantity: '2',
+        name: 'Force of Will',
+        setCode: 'EMA',
+        collectorNumber: '49',
+      }),
+      expect.objectContaining({ lineNo: 4, name: 'Null Rod', setCode: 'WTH', collectorNumber: '' }),
+    ]);
+  });
+
+  it('reads Moxfield’s foil and etched marks, and drops its tags', () => {
+    const [foil, etched, tagged] = lines(
+      '2 Force of Will (EMA) 49 *F*\n1 Fire / Ice (MH2) 290 *E*\n2 Stony Silence (MM3) 25 #Sideboard #!Hate',
+    );
+    expect(foil).toMatchObject({ name: 'Force of Will', finish: 'foil', collectorNumber: '49' });
+    expect(etched).toMatchObject({ name: 'Fire / Ice', finish: 'etched' });
+    expect(tagged).toMatchObject({ name: 'Stony Silence', setCode: 'MM3', collectorNumber: '25' });
+  });
+
+  it('keeps collector numbers that are not numbers', () => {
+    expect(
+      lines('1 Liliana, Dreadhorde General (WAR) 97★\n1 Force of Vigor (PLST) MH1-164'),
+    ).toEqual([
+      expect.objectContaining({ name: 'Liliana, Dreadhorde General', collectorNumber: '97★' }),
+      expect.objectContaining({ setCode: 'PLST', collectorNumber: 'MH1-164' }),
+    ]);
+  });
+
+  it('keeps brackets that are part of a name', () => {
+    expect(lines('1 Erase (Not the Urza’s Legacy One) (UNH) 10')[0]).toMatchObject({
+      name: 'Erase (Not the Urza’s Legacy One)',
+      setCode: 'UNH',
+    });
+  });
+
+  it('skips headings, comments and blank lines, and keeps the file’s line numbers', () => {
+    const list = [
+      'About',
+      'Name Bant Beanstalk',
+      '',
+      'Deck',
+      '4 Brainstorm',
+      '// counters',
+      '4 Force of Will',
+      '',
+      'SIDEBOARD:',
+      'SB: 2 Null Rod',
+    ].join('\n');
+    expect(lines(list).map((line) => [line.lineNo, line.quantity, line.name])).toEqual([
+      [5, '4', 'Brainstorm'],
+      [7, '4', 'Force of Will'],
+      [10, '2', 'Null Rod'],
+    ]);
+  });
+
+  it('marks a line that is not a card line, and keeps it', () => {
+    const [good, bad] = lines('4 Brainstorm\nBlack Lotus');
+    expect(good?.unreadable).toBe(false);
+    expect(bad).toMatchObject({ lineNo: 2, unreadable: true, name: 'Black Lotus', quantity: '' });
+  });
+});
+
+describe('parseImport', () => {
+  it('refuses nothing at all', () => {
+    expect(parseImport('  \n ')).toMatchObject({ ok: false, reason: 'empty' });
+  });
+
+  it('refuses text with no card line in it', () => {
+    expect(parseImport('hello\nthere')).toMatchObject({ ok: false, reason: 'no_cards' });
+    expect(parseImport('Deck\n\nSideboard')).toMatchObject({ ok: false, reason: 'no_cards' });
+  });
+
+  it('refuses a CSV with only its headings', () => {
+    expect(parseImport(MANABOX_HEADER)).toMatchObject({ ok: false, reason: 'no_cards' });
+  });
+
+  it('says so when a CSV has headings of neither format, instead of reading it as a list', () => {
+    const outcome = parseImport('Card,Qty,Printing\nBrainstorm,4,ICE');
+    expect(outcome).toMatchObject({
+      ok: false,
+      reason: 'unrecognised_columns',
+      headers: ['Card', 'Qty', 'Printing'],
+    });
+  });
+
+  it('says which column is missing when the format was named', () => {
+    const outcome = parseImport('"Count","Name"\n"1","Brainstorm"', 'manabox');
+    expect(outcome).toMatchObject({ ok: false, reason: 'unrecognised_columns' });
+    expect(outcome.ok ? '' : outcome.message).toContain('“quantity”');
+  });
+
+  it('reads a card list whose first card has a comma in its name as a list', () => {
+    expect(parseImport('1 Oko, Thief of Crowns\n4 Brainstorm')).toMatchObject({
+      ok: true,
+      format: 'text',
+    });
+  });
+
+  it('ignores a byte-order mark', () => {
+    expect(
+      parseImport(`\uFEFF${MANABOX_HEADER}\nA,binder,Null Rod,WTH,W,154,normal,rare,1,1,,,,,,,,,,`),
+    ).toMatchObject({
+      ok: true,
+      format: 'manabox',
+    });
+  });
+
+  it('refuses a file with more lines than one import holds', () => {
+    const big = Array.from({ length: MAX_IMPORT_LINES + 1 }, () => '1 Brainstorm').join('\n');
+    expect(parseImport(big)).toMatchObject({ ok: false, reason: 'too_many_lines' });
+  });
+});

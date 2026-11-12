@@ -8,8 +8,8 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 |---|---|
 | M0 Plan and mockup | Plan approved. Mockup awaiting the owner's approval |
 | M1 Foundation | Done |
-| M2 Card catalog | Built, in review |
-| M3 Inventory and import | Not started |
+| M2 Card catalog | Done |
+| M3 Inventory and import | Built, in review |
 | M4 Decks and history | Not started |
 | M5 Interface | Blocked on M0 |
 | M6 Release | Not started |
@@ -68,6 +68,43 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Commands.** `arcana catalog sync` and `arcana catalog load --file` run a
   sync without the worker, the second from a file on disk.
 
+## What M3 delivers
+
+- **Inventory that belongs to one account.** Six tables, each protected the
+  way ADR 0002 lays down, each probed by the row-level security harness. See
+  ADR 0004.
+- **Lots.** A quantity of one printing, in one finish, condition and
+  language, in one place. Adding the same cards to the same place makes the
+  lot bigger; moving a lot to where the same cards already are makes one lot
+  of the two.
+- **A ledger the database enforces.** Every change of quantity is recorded
+  with its reason. A transaction that leaves a lot disagreeing with its
+  ledger does not commit, whatever the application does.
+- **Storage locations.** Binders, boxes and deck boxes, one inside another if
+  wanted. Removing one that holds cards asks where the cards go.
+- **Individually identified copies.** One card of a lot can be given a label
+  of its own, and then a condition or a place of its own, keeping its id.
+  It stays one of the lot's cards and is never an extra one. This is what
+  alter images and provenance will attach to. Endpoints only, by decision D5a.
+- **Browsing a collection.** One row per card with every lot underneath, or
+  one row per lot; search across name, type, set, location and finish;
+  filters for set, colour, finish, condition, language, location and import;
+  sort; paging; totals for the whole collection and for what the filters
+  match, valued with Scryfall's daily estimate.
+- **Import in two steps.** A ManaBox CSV, a Moxfield collection CSV or a
+  plain card list is previewed: every line is classified as new, merge,
+  needs a printing or problem, with the reason in words and a fix on offer
+  where there is one. Committing applies exactly what was previewed, all of it
+  or none.
+- **No guessed printings.** A line that does not identify one printing is
+  held until one is chosen, and skipped otherwise (decision D2).
+- **The same file twice.** Set to match the file, a second import changes
+  nothing. Set to add, it is refused until confirmed.
+- **Undo.** Any committed import can be taken back out, as long as its cards
+  are still where it put them.
+- **Everything the collection and import screens in the mockup need**, from
+  the API. ADR 0004 lists it control by control. No screens yet.
+
 ## Configuration
 
 Six environment variables, and no others: `DATABASE_URL`, `APP_SECRET`,
@@ -115,6 +152,27 @@ card data sync schedule and its hour, and the image cache size limit.
   data loaded and was searchable, and an upgrade replaced the server. That
   was by hand, once; it is not a CI check. The lab cluster is still to come.
 
+## Known gaps in M3
+
+- **No export from the owner's own collection has been imported.** The
+  parsers were written from real ManaBox and Moxfield exports that other
+  people have published, and the test files were written to those formats
+  with real cards. The milestone's "a real ManaBox export" is met against
+  those and is still to be met against the owner's own file.
+- **How ManaBox's conditions map onto five.** ManaBox has seven conditions
+  and Arcana five. They are matched by name, as the mockup does, which puts
+  ManaBox's "light played" above its "good"; on ManaBox's own scale it is
+  below. The file's word is kept, so the mapping can change without anyone
+  importing again. It wants the owner's decision.
+- **ManaBox lists.** A ManaBox export can include lists as well as binders.
+  Whether the cards on a list are owned is not known; they are imported like
+  any other line.
+- **Printings Scryfall merges.** A lot keeps pointing at a withdrawn printing
+  and says so. Repointing lots at the replacement is not built.
+- **Moving part of a lot** takes two requests: a new quantity, and an add.
+- **"In decks"** on the collection screen waits for decks (M4).
+- **No screens.**
+
 ## Open product decisions
 
 Carried from the plan, each with the default work proceeds on:
@@ -122,9 +180,10 @@ Carried from the plan, each with the default work proceeds on:
 | | Decision | Default |
 |---|---|---|
 | D1 | When a revision is taken automatically | On save; after 30 minutes idle with changes; before a restore or replace |
-| D2 | Import lines with no identifiable printing | Must be chosen or skipped |
+| D2 | Import lines with no identifiable printing | Must be chosen or skipped. **Built this way in M3** |
 | D3 | Who gets an account, and how | Administrator creates accounts; local passwords; no email. **Built this way in M1** |
 | D4 | Show prices | Scryfall daily estimate with its date; no history. **Stored and returned this way in M2** |
-| D5 | First import formats | ManaBox CSV, Moxfield CSV, plain text |
+| D5 | First import formats | ManaBox CSV, Moxfield CSV, plain text. **Built in M3**, without a file from the owner |
+| D5a | Screen for marking an individual copy in the first release | No; data model, endpoints and tests only. **Built this way in M3** |
 | D6 | Same card in two printings in one deck | One printing per card per deck for now |
-| D7 | Non-English cards | Language is a label on the lot. **M2 loads Default Cards on this basis** |
+| D7 | Non-English cards | Language is a label on the lot. **M2 loads Default Cards on this basis; M3 keeps the language on the lot** |
