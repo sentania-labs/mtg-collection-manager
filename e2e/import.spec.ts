@@ -164,7 +164,9 @@ test.describe('Import Flow', () => {
                 finish: 'foil',
                 condition: 'near_mint',
                 language: 'en',
+                location: '',
               },
+              destination: null,
               status: 'problem',
               combinedInto: null,
               card: { oracleId: '956381ba-0000-0000-0000-000000000002', name: 'Null Rod' },
@@ -200,7 +202,9 @@ test.describe('Import Flow', () => {
                 finish: 'normal',
                 condition: 'near_mint',
                 language: 'en',
+                location: '',
               },
+              destination: null,
               status: 'new',
               combinedInto: 1,
               card: { oracleId: '956381ba-0000-0000-0000-000000000001', name: 'Force of Will' },
@@ -239,5 +243,21 @@ test.describe('Import Flow', () => {
     await page.getByRole('button', { name: /combined/i }).click();
     await expect(page.locator('table.imp tbody tr')).toHaveCount(1);
     await expect(page.locator('table.imp')).toContainText('Counted on line 1');
+  });
+
+  test('says where each line goes and which locations will be created', async ({ page }) => {
+    await setupMockApi(page, true);
+    await page.goto('/#/import');
+    await page.getByRole('button', { name: /load sample file/i }).click();
+    await page.getByRole('button', { name: /preview import/i }).click();
+
+    await expect(page.getByTestId('im-new-locations')).toContainText(
+      '1 new location will be created from the file: Legacy staples',
+    );
+    const goesTo = page.getByTestId('im-goes-to');
+    await expect(goesTo.first()).toContainText('Legacy staples');
+    await expect(goesTo.first()).toContainText('new location');
+    // A line that is skipped goes nowhere, and says so with a dash.
+    await expect(goesTo.nth(1)).toHaveText('—');
   });
 });

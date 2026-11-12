@@ -200,6 +200,11 @@ export interface ImportItem {
   mode: 'add' | 'set';
   location: { id: string; name: string } | null;
   summary: ImportSummary;
+  /** Locations the file's own lines named that you did not have. */
+  locations: {
+    toCreate: string[];
+    created: { id: string; name: string }[];
+  };
   duplicateOf: { id: string; number: number; committedAt: string } | null;
   createdAt: string;
   committedAt: string | null;
@@ -217,7 +222,15 @@ export interface ImportRow {
     finish: string;
     condition: string;
     language: string;
+    location: string;
   };
+  /** Where the line's cards go; null for a line that is skipped. A null name is nowhere in particular. */
+  destination: {
+    id: string | null;
+    name: string | null;
+    fromFile: boolean;
+    willCreate: boolean;
+  } | null;
   status: 'new' | 'merge' | 'unchanged' | 'combined' | 'needs_printing' | 'problem';
   combinedInto: number | null;
   card: { oracleId: string; name: string } | null;

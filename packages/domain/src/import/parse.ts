@@ -41,13 +41,21 @@ export interface ParsedLine {
   readonly finish: string;
   readonly condition: string;
   readonly language: string;
+  /**
+   * The place the file says the cards are kept: ManaBox's binder name. Empty
+   * when the file has no such column or the line leaves it blank. Trimmed and
+   * cut to the longest name a location may have.
+   */
+  readonly location: string;
+  /** What the file calls that place ("binder", "deck", "list"), as it writes it. */
+  readonly locationType: string;
   /** True for a line of a card list that is not "quantity, name". */
   readonly unreadable: boolean;
   /** True when the file marks the card as a proxy, which is not a card to count. */
   readonly proxy: boolean;
   /**
-   * The file's other columns that say something, by their heading: binder,
-   * altered, misprint, purchase price. Kept for later; nothing reads them yet.
+   * The file's other columns that say something, by their heading: altered,
+   * misprint, purchase price. Kept for later; nothing reads them yet.
    */
   readonly extra: Readonly<Record<string, string>>;
 }
@@ -77,6 +85,8 @@ const FIELD_MAX = 200;
 const LINE_MAX = 400;
 /** The most of a file's other columns kept with one line. */
 const EXTRA_MAX = 40;
+/** The longest name a location may have. */
+export const LOCATION_NAME_MAX = 80;
 
 const clip = (value: string, max = FIELD_MAX) => (value.length > max ? value.slice(0, max) : value);
 
@@ -104,6 +114,9 @@ interface CsvFormat {
     readonly condition: string;
     readonly language: string;
     readonly proxy?: string;
+    /** The column that names where the card is kept, when the format has one. */
+    readonly location?: string;
+    readonly locationType?: string;
   };
 }
 
@@ -130,13 +143,16 @@ const MANABOX: CsvFormat = {
     condition: 'condition',
     language: 'language',
     proxy: 'proxy',
+    location: 'binder name',
+    locationType: 'binder type',
   },
 };
 
 /**
  * Moxfield, Collection > Export CSV: `Count,Tradelist Count,Name,Edition,
  * Condition,Language,Foil,Tags,Last Modified,Collector Number,Alter,Proxy,
- * Purchase Price`, every field quoted.
+ * Purchase Price`, every field quoted. It names no place the cards are kept
+ * (its Tags are labels, not locations), so a Moxfield import has none.
  */
 const MOXFIELD: CsvFormat = {
   format: 'moxfield',
@@ -161,6 +177,16 @@ function matchesFormat(headings: readonly string[], format: CsvFormat): boolean 
     format.required.every((name) => headings.includes(name)) &&
     format.telltale.some((name) => headings.includes(name))
   );
+}
+
+/** A location's name as a file gives it: without the white space around it, and no longer than a name may be. */
+export function locationName(value: string): string {
+  return clip(value.trim(), LOCATION_NAME_MAX).trim();
+}
+
+/** A location's name in the form names are matched in: case and the white space around it do not count. */
+export function foldLocationName(value: string): string {
+  return value.trim().toLowerCase();
 }
 
 function isTrue(value: string): boolean {
@@ -193,6 +219,8 @@ function readCsv(records: readonly CsvRecord[], format: CsvFormat): ParseOutcome
     condition: index(format.columns.condition),
     language: index(format.columns.language),
     proxy: index(format.columns.proxy),
+    location: index(format.columns.location),
+    locationType: index(format.columns.locationType),
   };
   const used = new Set(Object.values(at).filter((position) => position >= 0));
 
@@ -220,6 +248,8 @@ function readCsv(records: readonly CsvRecord[], format: CsvFormat): ParseOutcome
         finish: '',
         condition: '',
         language: '',
+        location: '',
+        locationType: '',
         unreadable: true,
         proxy: false,
         extra,
@@ -236,6 +266,8 @@ function readCsv(records: readonly CsvRecord[], format: CsvFormat): ParseOutcome
       finish: clip(field(at.finish)),
       condition: clip(field(at.condition)),
       language: clip(field(at.language)),
+      location: locationName(field(at.location)),
+      locationType: clip(field(at.locationType)),
       unreadable: false,
       proxy: isTrue(field(at.proxy)),
       extra,
@@ -292,6 +324,8 @@ export function readTextLine(text: string, lineNo: number): ParsedLine | undefin
     finish: '',
     condition: '',
     language: '',
+    location: '',
+    locationType: '',
     proxy: false,
     extra: {},
   };

@@ -79,6 +79,18 @@ const importSchema = z.object({
   mode: z.enum(IMPORT_MODES),
   location: locationRef.nullable().describe('Where the cards go. Null: nowhere in particular.'),
   summary: summarySchema,
+  locations: z
+    .object({
+      toCreate: z
+        .array(z.string())
+        .describe(
+          'A preview: locations the file names that you do not have, which committing makes.',
+        ),
+      created: z
+        .array(z.object({ id: z.uuid(), name: z.string() }))
+        .describe('A committed import: the locations it made.'),
+    })
+    .describe('Locations the file’s own lines named that you did not have.'),
   duplicateOf: z
     .object({ id: z.uuid(), number: z.number().int(), committedAt: z.date() })
     .nullable()
@@ -115,8 +127,21 @@ const rowSchema = z.object({
       finish: z.string(),
       condition: z.string(),
       language: z.string(),
+      location: z.string().describe('The location the file gives for the line. Empty: none.'),
     })
     .describe('What the file says, as it says it.'),
+  destination: z
+    .object({
+      id: z
+        .uuid()
+        .nullable()
+        .describe('Null while the location is yet to be made, or for nowhere.'),
+      name: z.string().nullable().describe('Null: nowhere in particular.'),
+      fromFile: z.boolean().describe('The file named the place; false: the import’s own choice.'),
+      willCreate: z.boolean().describe('The location does not exist yet; committing makes it.'),
+    })
+    .nullable()
+    .describe('Where this line’s cards go. Null for a line that is skipped.'),
   status: z.enum(IMPORT_ROW_STATUSES),
   combinedInto: z
     .number()

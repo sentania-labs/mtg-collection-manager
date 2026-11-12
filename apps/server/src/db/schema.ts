@@ -247,6 +247,14 @@ export interface ImportBatchSummary extends ImportSummary {
    * commit, a location removed since. Not part of what the API returns.
    */
   locationId?: string | null;
+  /**
+   * Names of the locations a preview would make, because the file names them
+   * and the account has none of that name. Absent on imports from before
+   * files could name a location.
+   */
+  locationsToCreate?: string[];
+  /** The locations a committed import made. */
+  createdLocations?: { id: string; name: string }[];
 }
 
 export interface ImportBatchTable {
@@ -289,6 +297,12 @@ export interface ImportRowTable {
   lot_quantity_before: number | null;
   effective_quantity: number | null;
   delta: ColumnType<number, number | undefined, number>;
+  /** The location name the file gave this line, as it will be shown. Null: the file gave none. */
+  place_name: string | null;
+  /** The account's location of that name. Null while it is yet to be made. */
+  place_id: string | null;
+  /** The location of that name does not exist yet; committing makes it. */
+  place_new: ColumnType<boolean, boolean | undefined, boolean>;
 }
 
 // ---------------------------------------------------------------------------

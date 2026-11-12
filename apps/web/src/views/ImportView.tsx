@@ -300,10 +300,12 @@ export const ImportView: React.FC = () => {
     setBusy(true);
     setError(null);
     try {
-      await api.undoImport(id);
+      const { import: undone } = await api.undoImport(id);
       loadHistory();
       if (step === 3 && completedImport?.id === id) {
-        setCompletedImport((prev) => (prev ? { ...prev, status: 'undone' } : null));
+        setCompletedImport((prev) =>
+          prev ? { ...prev, status: 'undone', locations: undone.locations } : null,
+        );
       }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not undo import.');
@@ -490,6 +492,9 @@ export const ImportView: React.FC = () => {
                 ))}
               </select>
             </label>
+            <span className="mut" style={{ fontSize: 12 }}>
+              A line whose file names a location (a ManaBox binder) goes there instead.
+            </span>
 
             {!busy && (
               <button
@@ -664,6 +669,13 @@ export const ImportView: React.FC = () => {
             <b>{summary.collectionAfter.toLocaleString()}</b> cards ({summary.delta >= 0 ? '+' : ''}
             {summary.delta})
           </div>
+          {currentImport.locations.toCreate.length > 0 && (
+            <div data-testid="im-new-locations" style={{ margin: '4px 0 8px' }}>
+              <b>{currentImport.locations.toCreate.length}</b> new location
+              {currentImport.locations.toCreate.length === 1 ? '' : 's'} will be created from the
+              file: {currentImport.locations.toCreate.join(', ')}
+            </div>
+          )}
 
           {/* Filter Chips & Action Controls */}
           <div className="tb">
@@ -760,13 +772,14 @@ export const ImportView: React.FC = () => {
                 <th scope="col" className="hm">
                   Condition
                 </th>
+                <th scope="col">Goes to</th>
                 <th scope="col">What happens</th>
               </tr>
             </thead>
             <tbody>
               {filteredRows.length === 0 ? (
                 <tr>
-                  <td colSpan={8} className="mut">
+                  <td colSpan={9} className="mut">
                     No lines in this group.
                   </td>
                 </tr>
@@ -861,6 +874,22 @@ export const ImportView: React.FC = () => {
                         {row.condition
                           ? (CONDITION_NAMES[row.condition] ?? row.condition)
                           : row.file.condition}
+                      </td>
+                      <td className="nw" data-testid="im-goes-to">
+                        {row.destination === null ? (
+                          <span className="mut">—</span>
+                        ) : row.destination.name === null ? (
+                          <span className="mut">Nowhere in particular</span>
+                        ) : (
+                          <>
+                            {row.destination.name}
+                            {row.destination.willCreate && (
+                              <span className="tag" style={{ marginLeft: 4 }}>
+                                new location
+                              </span>
+                            )}
+                          </>
+                        )}
                       </td>
                       <td>
                         {isCombined ? (
@@ -979,6 +1008,13 @@ export const ImportView: React.FC = () => {
                   : 'no lines skipped'}
                 . Your collection is now {completedImport.summary.collectionAfter.toLocaleString()}{' '}
                 cards.
+                {completedImport.locations.created.length > 0 && (
+                  <>
+                    {' '}
+                    Locations created from the file:{' '}
+                    {completedImport.locations.created.map((l) => l.name).join(', ')}.
+                  </>
+                )}
               </>
             )}
           </div>

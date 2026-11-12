@@ -143,8 +143,29 @@ printing.
 #### Two modes
 
 `add` adds the file's quantities to what is owned. `set` makes what is owned
-match the file, for the lots the file names, in the location the import is
-going to; lots the file does not mention are left alone.
+match the file, for the lots the file names, in the location each line goes
+to; lots the file does not mention are left alone.
+
+#### Where a line's cards go
+
+A line goes where its file says, when the file says. ManaBox's `Binder Name`
+is read as the line's location (Moxfield has no such column: its tags are
+labels, and a card list has none). The name is matched against the account's
+own locations ignoring case and the white space around it, preferring a
+top-level location over one inside another; a name the account has none of
+is a location the commit makes, at the top level, of kind `binder` for a
+ManaBox `binder` and `other` for any other or unstated `Binder Type`. A line
+with no location follows the import's own `locationId`, so a file with some
+blank lines is still placed. Two lines of one card in different places are two lots, never
+combined; a re-import in `set` mode sets each place to what the file says of
+it, so it is still a no-op. The file's hash is unchanged, so a repeat of the
+file is still recognised.
+
+The preview says where every line goes (`destination` on the row) and which
+locations committing would make (`locations.toCreate`); it makes none itself.
+Commit makes only the locations that a line actually puts cards in, so a
+skipped line makes nothing. The locations made are kept on the batch. Undo
+takes the cards back out and leaves those locations in place, empty.
 
 #### The same file again
 
@@ -348,8 +369,8 @@ at full size.
   printing, so the same card can be split across two lots until that is built.
 - **Moving part of a lot.** A whole lot moves. Moving two of four is a
   quantity change and an add, as two requests.
-- **Binders as locations.** ManaBox's binder name is kept on the import row
-  and not used: one import goes to one location.
+- **Nested locations from a file.** A binder name is matched and made at the
+  top level only. A file cannot say that one location is inside another.
 - **Field mapping for unknown CSVs.** The plan deferred it.
 - **Decks.** Nothing here knows which decks use a card.
 

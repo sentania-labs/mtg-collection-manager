@@ -117,13 +117,27 @@ export interface Import {
   mode: 'add' | 'set';
   location: { id: string; name: string } | null;
   summary: ImportSummary;
+  locations: { toCreate: string[]; created: { id: string; name: string }[] };
   duplicateOf: { id: string; number: number } | null;
 }
 
 export interface ImportRow {
   line: number;
   text: string;
-  file: { name: string; set: string; collectorNumber: string; quantity: string; finish: string };
+  file: {
+    name: string;
+    set: string;
+    collectorNumber: string;
+    quantity: string;
+    finish: string;
+    location: string;
+  };
+  destination: {
+    id: string | null;
+    name: string | null;
+    fromFile: boolean;
+    willCreate: boolean;
+  } | null;
   status: 'new' | 'merge' | 'needs_printing' | 'problem';
   combinedInto: number | null;
   card: { oracleId: string; name: string } | null;

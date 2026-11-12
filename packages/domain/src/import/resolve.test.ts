@@ -70,6 +70,8 @@ function line(fields: Partial<ParsedLine>): ParsedLine {
     finish: '',
     condition: '',
     language: '',
+    location: '',
+    locationType: '',
     unreadable: false,
     proxy: false,
     extra: {},

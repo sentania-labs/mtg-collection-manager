@@ -30,9 +30,27 @@ export type ImportMode = (typeof IMPORT_MODES)[number];
 export const IMPORT_ROW_STATUSES = ['new', 'merge', 'needs_printing', 'problem'] as const;
 export type ImportRowStatus = (typeof IMPORT_ROW_STATUSES)[number];
 
+/**
+ * One string per place cards can go: a location's id, or a name the import
+ * will create, or the empty string for nowhere in particular. The caller
+ * chooses the strings; reconciliation only compares them.
+ */
+export type Place = string;
+
+/** One string per kind of card per place. Equal exactly when the card and the place are. */
+export function placedLotKey(place: Place, lot: LotAttributes): string {
+  return `${place}\u0000${lotKey(lot)}`;
+}
+
 /** A line as reconciliation sees it. */
 export interface ReconcileInput {
   readonly lineNo: number;
+  /**
+   * Where this line's cards go. The same card going to two places is two
+   * lots, so two lines of it in different places are never combined. Absent:
+   * nowhere in particular.
+   */
+  readonly place?: Place;
   /** What the line resolved to; null when it did not resolve. */
   readonly lot: (LotAttributes & { readonly quantity: number }) | null;
   /** Why it did not resolve. Ignored when `lot` is set. */
@@ -88,6 +106,7 @@ export interface ImportSummary {
 
 interface Group {
   readonly first: ReconcileInput;
+  readonly place: Place;
   readonly lot: LotAttributes & { readonly quantity: number };
   total: number;
 }
@@ -95,16 +114,18 @@ interface Group {
 export function reconcileImport(
   lines: readonly ReconcileInput[],
   mode: ImportMode,
+  /** The lots the account holds in the places the lines go, by `placedLotKey`. */
   existing: ReadonlyMap<string, ExistingLot>,
 ): { lines: ReconciledLine[]; summary: ImportSummary } {
   // Lines that name the same cards are one change to one lot.
   const groups = new Map<string, Group>();
   for (const line of lines) {
     if (!line.lot) continue;
-    const key = lotKey(line.lot);
+    const place = line.place ?? '';
+    const key = placedLotKey(place, line.lot);
     const group = groups.get(key);
     if (group) group.total += line.lot.quantity;
-    else groups.set(key, { first: line, lot: line.lot, total: line.lot.quantity });
+    else groups.set(key, { first: line, place, lot: line.lot, total: line.lot.quantity });
   }
 
   const counts = {
@@ -139,9 +160,10 @@ export function reconcileImport(
       return { ...skipped, status: 'problem' };
     }
 
-    const group = groups.get(lotKey(line.lot));
+    const key = placedLotKey(line.place ?? '', line.lot);
+    const group = groups.get(key);
     if (!group) throw new Error(`line ${line.lineNo} has no group`);
-    const lot = existing.get(lotKey(line.lot));
+    const lot = existing.get(key);
     const before = lot?.quantity ?? 0;
     const after = mode === 'add' ? before + group.total : group.total;
 
