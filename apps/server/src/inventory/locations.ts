@@ -111,6 +111,10 @@ export async function createLocation(
   scope: ActorScope,
   input: { name: string; kind: LocationKind; parentId: string | null },
 ): Promise<LocationView> {
+  // Locations change one at a time too. The check that a location is not
+  // inside itself reads the others, and two moves at once could each pass it
+  // and together make a loop; a parent could be removed under a new child.
+  await lockInventory(scope);
   if (input.parentId !== null) await requireLocation(scope, input.parentId, 'Parent location');
   let id: string;
   try {
@@ -142,6 +146,7 @@ export async function updateLocation(
     parentId?: string | null | undefined;
   },
 ): Promise<LocationView> {
+  await lockInventory(scope);
   await requireLocation(scope, id);
   if (change.parentId !== undefined && change.parentId !== null) {
     if (change.parentId === id) throw invalid('A location cannot be put inside itself.');

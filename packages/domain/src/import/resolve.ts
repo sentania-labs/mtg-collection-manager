@@ -75,7 +75,9 @@ export const IMPORT_ISSUES = [
   'finish_unavailable',
   'unknown_condition',
   'unknown_language',
+  // Problems found in reconciling: about the collection, not the line.
   'identified_copies',
+  'lot_full',
   // Reasons a printing has to be chosen.
   'no_printing_given',
   'several_cards',
@@ -96,6 +98,16 @@ const NEEDS_PRINTING: readonly ImportIssue[] = [
 /** Whether an issue is the kind that choosing a printing settles. */
 export function needsPrinting(issue: ImportIssue): boolean {
   return NEEDS_PRINTING.includes(issue);
+}
+
+const FOUND_IN_RECONCILING: readonly ImportIssue[] = ['identified_copies', 'lot_full'];
+
+/**
+ * Whether an issue is one reconciliation finds. Such an issue says something
+ * about the collection as it is now, and is worked out afresh every time.
+ */
+export function foundInReconciling(issue: ImportIssue): boolean {
+  return FOUND_IN_RECONCILING.includes(issue);
 }
 
 /** A fix the preview can offer for a problem. Accepting it sets the same field of the line's fix. */

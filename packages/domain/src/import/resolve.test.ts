@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { ParsedLine } from './parse.js';
 import {
   describeSuggestion,
+  foundInReconciling,
   needsPrinting,
   resolveLine,
   type CandidateCard,
@@ -326,6 +327,13 @@ describe('issues and suggestions', () => {
     expect(needsPrinting('set_has_several')).toBe(true);
     expect(needsPrinting('unknown_card')).toBe(false);
     expect(needsPrinting('finish_unavailable')).toBe(false);
+  });
+
+  it('tells the issues that are about the collection from the ones about the line', () => {
+    expect(foundInReconciling('identified_copies')).toBe(true);
+    expect(foundInReconciling('lot_full')).toBe(true);
+    expect(foundInReconciling('unknown_card')).toBe(false);
+    expect(foundInReconciling('no_printing_given')).toBe(false);
   });
 
   it('puts a suggestion in words', () => {

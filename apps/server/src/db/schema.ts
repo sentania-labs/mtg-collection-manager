@@ -240,6 +240,11 @@ export interface ImportBatchSummary extends ImportSummary {
   skipped?: number;
   /** Distinct printings the commit touched. Absent on a preview. */
   printings?: number;
+  /**
+   * Where the cards were going when this was worked out. Kept to notice, at
+   * commit, a location removed since. Not part of what the API returns.
+   */
+  locationId?: string | null;
 }
 
 export interface ImportBatchTable {

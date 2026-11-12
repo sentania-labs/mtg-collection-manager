@@ -123,6 +123,22 @@ describe('inventory API', () => {
       expect((await api.locations()).find((l) => l.id === binder?.id)?.parentId).toBeNull();
     });
 
+    it('cannot be put inside each other by two requests at once', async () => {
+      const a = await api.addLocation('Ring A');
+      const b = await api.addLocation('Ring B');
+      const [first, second] = await Promise.all([
+        api.client.request('PATCH', `/locations/${a.id}`, { parentId: b.id }),
+        api.client.request('PATCH', `/locations/${b.id}`, { parentId: a.id }),
+      ]);
+      expect([first.statusCode, second.statusCode].sort()).toEqual([200, 400]);
+      const paths = (await api.locations()).map((l) => l.path);
+      expect(paths.every((path) => path.length <= 2)).toBe(true);
+      for (const id of [a.id, b.id]) {
+        await api.call('PATCH', `/locations/${id}`, { parentId: null });
+        await api.call('DELETE', `/locations/${id}`, undefined, 204);
+      }
+    });
+
     it('refuse a parent that does not exist, and names that are empty or too long', async () => {
       await api.fails(
         'POST',
@@ -346,6 +362,23 @@ describe('inventory API', () => {
       const both = await api.patchLot(merged.id, { condition: 'HP', quantity: 9 });
       expect(both).toMatchObject({ id: merged.id, condition: 'HP', quantity: 9 });
       expect(card.printingId).toBe(both.printing.printingId);
+    });
+
+    it('keep every card when a move that joins another lot comes with a quantity', async () => {
+      const l = await api.addLocation('L');
+      const m = await api.addLocation('M');
+      const card = { printingId: printing('Jötun Grunt', 'csp', '8'), finish: 'nonfoil' };
+      const x = await api.add({ ...card, locationId: l.id, quantity: 4 });
+      const y = await api.add({ ...card, locationId: m.id, quantity: 3 });
+      // A form that sends the whole lot back: its own quantity, and a new place.
+      const moved = await api.patchLot(x.id, { quantity: 4, locationId: m.id });
+      expect(moved).toMatchObject({ id: y.id, quantity: 7 });
+      // And with a new quantity: five of Z, joining Y's seven.
+      const z = await api.add({ ...card, locationId: l.id, quantity: 1 });
+      expect(await api.patchLot(z.id, { quantity: 5, locationId: m.id })).toMatchObject({
+        id: y.id,
+        quantity: 12,
+      });
     });
 
     it('answer 404 for a lot that does not exist', async () => {

@@ -101,7 +101,7 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **The same file twice.** Set to match the file, a second import changes
   nothing. Set to add, it is refused until confirmed.
 - **Undo.** Any committed import can be taken back out, as long as its cards
-  are still where it put them.
+  are still in the lots it put them in.
 - **Everything the collection and import screens in the mockup need**, from
   the API. ADR 0004 lists it control by control. No screens yet.
 
@@ -169,6 +169,8 @@ card data sync schedule and its hour, and the image cache size limit.
   any other line.
 - **Printings Scryfall merges.** A lot keeps pointing at a withdrawn printing
   and says so. Repointing lots at the replacement is not built.
+- **Preview speed against the full catalog is not measured.** The timings in
+  ADR 0004 were taken against the 27-card sample.
 - **Moving part of a lot** takes two requests: a new quantity, and an add.
 - **"In decks"** on the collection screen waits for decks (M4).
 - **No screens.**

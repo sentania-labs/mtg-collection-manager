@@ -8,7 +8,7 @@
  * applied, so the two cannot disagree.
  */
 import type { Condition, LotAttributes } from '../inventory.js';
-import { lotKey } from '../inventory.js';
+import { lotKey, MAX_LOT_QUANTITY } from '../inventory.js';
 import type { Finish } from '../catalog.js';
 import type { ImportIssue } from './resolve.js';
 
@@ -155,6 +155,19 @@ export function reconcileImport(
         issue: 'identified_copies',
         message: `${lot.copies} of these are individually identified copies; the quantity cannot go below ${lot.copies}`,
         lotId: lot.lotId,
+        lotQuantityBefore: before,
+      };
+    }
+
+    // No lot holds more than the limit, however the cards arrive.
+    if (after > MAX_LOT_QUANTITY) {
+      counts.problem += 1;
+      return {
+        ...skipped,
+        status: 'problem',
+        issue: 'lot_full',
+        message: `A lot holds at most ${MAX_LOT_QUANTITY} cards; this would make ${after}`,
+        lotId: lot?.lotId ?? null,
         lotQuantityBefore: before,
       };
     }

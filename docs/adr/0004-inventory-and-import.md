@@ -113,6 +113,11 @@ already held, to what each line would do).
 | `needs_printing` | The card is known, but the file does not identify one printing. Skipped unless one is chosen |
 | `problem` | The line cannot be imported as it stands. Skipped unless fixed |
 
+Two kinds of problem are found in reconciling and not in reading the line,
+because they are about the collection: a `set` that would take a lot below
+the cards in it that are identified copies, and a change that would take a
+lot past the 100,000 cards a lot may hold.
+
 Two refinements ride on those, for the preview to show. A line that names
 the same cards as an earlier line is counted on that line (`combinedInto`).
 In `set` mode, a `merge` whose lot already holds exactly what the file says
@@ -156,25 +161,42 @@ A committed batch cannot be committed again.
 #### The collection can change between preview and commit
 
 Commit reconciles once more, inside its transaction and under a lock that
-makes one account's inventory changes take turns. If the result is not what
-the stored preview said, nothing is applied: the preview is brought up to
-date and returned with `preview_changed`, to be looked at again. What is
-committed is always what was last shown.
+makes one account's inventory changes take turns. If any line would now do
+something else, if the collection is not the size the preview said, or if the
+location the cards were going to has been removed, nothing is applied: the
+preview is brought up to date and returned with `preview_changed`, to be
+looked at again. What is committed is always what was last shown.
 
 #### Undo
 
 Undo reverses the batch's ledger entries, lot by lot, and writes
 `import_undo` entries for it. Any committed import can be undone, not only
 the latest. It is refused, with nothing changed, when cards the import added
-are no longer in the lot it put them in (removed, moved into another lot, or
-since identified as a copy). An undone import leaves its lots at zero and its
-batch in the history.
+are no longer in the lot it put them in: removed, joined to another lot, or
+since identified as a copy. It is refused too when cards a `set` import took
+away have since been added again as a lot of their own.
+
+Undo follows the lot, not the place. A lot moved as a whole, or given another
+condition, is still that lot, and its cards are taken back from where it is
+now. An undone import leaves the lots it started at zero, puts the lots it
+added to back to what they held, and keeps its batch in the history.
 
 ### Formats (decision D5)
 
 ManaBox CSV, Moxfield collection CSV, and the plain card list. `auto` tells
 them apart from the first line. A CSV with headings of neither tool is
 refused as such, not read as a card list.
+
+A record is a line. General CSV lets a quoted field run over a line end; no
+collection export has a line break inside a card name, and allowing it means
+one stray quote swallows every line down to the next quote in the file. A
+line whose quote is never closed is a `problem` of its own and the lines
+after it are read as usual.
+
+The parsers are fed whatever an account sends, up to 8 MB of it. A line of a
+card list longer than 400 characters is not matched against anything, and
+runs of white space are collapsed before a pattern sees them, so no input
+makes a pattern try every way to match.
 
 Neither tool documents its columns or the words it writes in them, so the
 parsers were written from real exports their users have published: about a
@@ -230,8 +252,9 @@ as an identifier nobody has. An administrator gets no exception.
 Removing a location that still holds cards needs the caller to say where the
 cards go. Without that the answer is 409 and the number of cards.
 
-The preview request carries the file as text, up to 8 MB and 25,000 lines.
-Every other request keeps the 64 KB limit.
+The preview request carries the file as text, up to 8 MB and 25,000 lines,
+in a request of up to 12 MB: as JSON, a file of quoted fields is a quarter
+larger than itself. Every other request keeps the 64 KB limit.
 
 Commit runs in the request, not on the worker. The plan had it as a worker
 job; the numbers under "Measured" do not call for one, and the worker stays a
@@ -284,6 +307,9 @@ three formats and Archidekt is not one of them.
   which cards.
 - Reconciling again after each fix reads every row of the batch. That is
   milliseconds for a few thousand lines and is the price of having one rule.
+- A misspelt name is offered the nearest card for the first fifty unknown
+  names of a file. Each is a search of the catalog, and a file in the wrong
+  format is nothing but unknown names.
 
 ## Measured
 
@@ -306,6 +332,11 @@ row.
 With those 9,440 lots in the collection: a page of fifty lots, 0.12 s; the
 same sorted by value, 0.13 s; a search with two filters, 0.1 s. The server's
 memory peaked at 194 MB.
+
+Not measured: a preview against the full catalog. The sample has 27 cards;
+the real one has 39,000. The lookups are by key or by a range the name index
+answers, one query for each five hundred names, but that has not been timed
+at full size.
 
 ## Not done
 

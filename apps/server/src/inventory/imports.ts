@@ -1,7 +1,9 @@
 import { createHash } from 'node:crypto';
 import {
   foldCardName,
+  foundInReconciling,
   lotKey,
+  MAX_LOT_QUANTITY,
   needsPrinting,
   parseImport,
   reconcileImport,
@@ -114,8 +116,11 @@ export type RowFilter = (typeof ROW_FILTERS)[number];
 /** Previews nobody committed are removed after this long, when the account next previews a file. */
 const ABANDONED_PREVIEW_DAYS = 7;
 const CHUNK = 500;
-/** How many unknown names of one file the nearest name is looked up for. */
-const MAX_SUGGESTIONS = 200;
+/**
+ * How many unknown names of one file the nearest name is looked up for. Each
+ * is a search of the catalog; a file in the wrong format is all unknown names.
+ */
+const MAX_SUGGESTIONS = 50;
 
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 
@@ -242,18 +247,21 @@ async function cardsByName(
     for (const row of rows.rows) add(row.name_search, row.oracle_id, row.extra);
   }
 
-  // "Delver of Secrets" for "Delver of Secrets // Insectile Aberration". A
-  // folded name holds only a-z, 0-9 and spaces, so it is a safe LIKE pattern.
+  // "Delver of Secrets" for "Delver of Secrets // Insectile Aberration": the
+  // cards whose folded name is the line's name, a space, and more. Written as
+  // a range for each name, which the index on name_search can answer; a LIKE
+  // against a list of patterns would read every card for every chunk. A
+  // folded name holds only a-z, 0-9 and spaces, and "!" is the character
+  // after the space.
   const unmatched = folded.filter((name) => !matches.has(name));
   const wanted = new Set(unmatched);
   for (const names of chunks(unmatched)) {
     const rows = await sql<{ oracle_id: string; name: string; extra: boolean }>`
       SELECT o.oracle_id, o.name, o.extra
-        FROM oracle_card o
-       WHERE o.withdrawn_at IS NULL
-         AND o.name_search LIKE ANY(${names.map((name) => `${name} %`)}::text[])`.execute(
-      scope.trx,
-    );
+        FROM unnest(${names}::text[]) AS n(name)
+        JOIN oracle_card o
+          ON o.name_search ~>=~ (n.name || ' ') AND o.name_search ~<~ (n.name || '!')
+       WHERE o.withdrawn_at IS NULL`.execute(scope.trx);
     for (const row of rows.rows) {
       const front = foldCardName(row.name.split(' // ')[0] ?? '');
       if (row.name.includes(' // ') && wanted.has(front)) add(front, row.oracle_id, row.extra);
@@ -504,9 +512,9 @@ interface ResolvedRow extends Reconciled {
 }
 
 function reconcileInput(row: ResolvedRow): ReconcileInput {
-  // identified_copies is reconciliation's own finding, about the collection
-  // and not the line; it is worked out afresh each time.
-  const issue = row.issue === 'identified_copies' ? null : row.issue;
+  // What reconciliation itself found last time is about the collection and
+  // not the line; it is worked out afresh each time.
+  const issue = row.issue !== null && foundInReconciling(row.issue) ? null : row.issue;
   if (
     issue === null &&
     row.printing_id !== null &&
@@ -553,7 +561,8 @@ async function reconcileRows(
   const collectionBefore = await collectionSize(scope);
   const reconciled = result.lines.map((line, position): Reconciled => {
     const row = rows[position];
-    const own = row?.issue === 'identified_copies' ? null : (row?.issue ?? null);
+    const stored = row?.issue ?? null;
+    const own = stored !== null && foundInReconciling(stored) ? null : stored;
     return {
       line_no: line.lineNo,
       status: line.status,
@@ -572,6 +581,7 @@ async function reconcileRows(
       ...result.summary,
       collectionBefore,
       collectionAfter: collectionBefore + result.summary.delta,
+      locationId: batch.locationId,
     },
   };
 }
@@ -594,7 +604,7 @@ const RECONCILED_KEYS = [
 async function reconcileBatch(
   scope: ActorScope,
   batch: { id: string; mode: ImportMode; locationId: string | null },
-): Promise<ImportBatchSummary> {
+): Promise<{ summary: ImportBatchSummary; changedRows: number }> {
   const owner = scope.actor.userId;
   const stored = await scope.trx
     .selectFrom('import_row')
@@ -638,7 +648,7 @@ async function reconcileBatch(
     .where('owner_id', '=', owner)
     .where('id', '=', batch.id)
     .execute();
-  return summary;
+  return { summary, changedRows: changed.length };
 }
 
 function resolvedColumns(resolution: Resolution) {
@@ -1068,10 +1078,19 @@ export async function commitImport(
   await lockInventory(scope);
   const batch = await requirePreview(scope, id);
   const locationId = batch.location?.id ?? null;
-  const summary = await reconcileBatch(scope, { id, mode: batch.mode, locationId });
-  if (PREVIEWED.some((key) => summary[key] !== batch.summary[key])) {
-    return { committed: false, import: await requireImport(scope, id) };
-  }
+  const { summary, changedRows } = await reconcileBatch(scope, {
+    id,
+    mode: batch.mode,
+    locationId,
+  });
+  // Stale when any line would now do something else, when the collection is
+  // not the size the preview said, or when the place the cards were going has
+  // since been removed (which leaves the batch pointing nowhere).
+  const stale =
+    changedRows > 0 ||
+    PREVIEWED.some((key) => summary[key] !== batch.summary[key]) ||
+    (batch.summary.locationId !== undefined && batch.summary.locationId !== locationId);
+  if (stale) return { committed: false, import: await requireImport(scope, id) };
 
   if (summary.lotsChanged === 0) {
     throw new AppError(
@@ -1177,6 +1196,7 @@ export async function undoImport(scope: ActorScope, id: string): Promise<ImportV
       JOIN printing p ON p.printing_id = l.printing_id
       JOIN oracle_card o ON o.oracle_id = p.oracle_id
      WHERE l.quantity - net.delta < (SELECT count(*) FROM physical_copy c WHERE c.lot_id = l.id)
+        OR l.quantity - net.delta > ${MAX_LOT_QUANTITY}
      ORDER BY o.name, p.set_code, p.collector_number
      LIMIT 20`.execute(scope.trx);
   if (short.rows.length > 0) {

@@ -21,19 +21,19 @@ describe('parseCsv', () => {
     ]);
   });
 
-  it('keeps commas, quotes and line breaks that are inside quotes', () => {
-    const records = parseCsv('name,note\n"Oko, Thief of Crowns","said ""hi""\nthen left"\nx,y');
+  it('keeps commas and doubled quotes that are inside quotes', () => {
+    const records = parseCsv('name,note\n"Oko, Thief of Crowns","said ""hi"", then left"\nx,y');
     expect(records.map((record) => record.fields)).toEqual([
       ['name', 'note'],
-      ['Oko, Thief of Crowns', 'said "hi"\nthen left'],
+      ['Oko, Thief of Crowns', 'said "hi", then left'],
       ['x', 'y'],
     ]);
   });
 
-  it('numbers each record by the line it starts on, and keeps its text', () => {
-    const records = parseCsv('h\n"two\nlines"\n\nlast');
-    expect(records.map((record) => record.line)).toEqual([1, 2, 5]);
-    expect(records[1]?.text).toBe('"two\nlines"');
+  it('numbers each record by its line, blank lines counted, and keeps its text', () => {
+    const records = parseCsv('h\n"a, b",c\n\nlast');
+    expect(records.map((record) => record.line)).toEqual([1, 2, 4]);
+    expect(records[1]?.text).toBe('"a, b",c');
   });
 
   it('reads LF, CRLF and CR line ends, and a file with no final line end', () => {
@@ -49,6 +49,25 @@ describe('parseCsv', () => {
     expect(parseCsv('a,,c\n\n  \n,,\n').map((record) => record.fields)).toEqual([
       ['a', '', 'c'],
       ['', '', ''],
+    ]);
+  });
+
+  it('does not let a quote that is never closed swallow the lines after it', () => {
+    const records = parseCsv('h1,h2\n"Sol Ring,C21\nNull Rod,WTH\n"Oko, Thief",ELD\n');
+    expect(records.map((record) => [record.line, record.malformed, record.fields])).toEqual([
+      [1, false, ['h1', 'h2']],
+      [2, true, ['"Sol Ring,C21']],
+      [3, false, ['Null Rod', 'WTH']],
+      [4, false, ['Oko, Thief', 'ELD']],
+    ]);
+    // The stray quote is not closed by a quoted field further down either.
+    expect(
+      parseCsv('"Sol Ring,C21\nNull Rod,WTH\n"Oko, Thief",ELD').map((record) => record.malformed),
+    ).toEqual([true, false, false]);
+    // A quote left open on the last line, with nothing after it.
+    expect(parseCsv('a,b\n"c').map((record) => [record.line, record.malformed])).toEqual([
+      [1, false],
+      [2, true],
     ]);
   });
 
@@ -112,6 +131,20 @@ describe('ManaBox CSV', () => {
       scryfallId: '',
       proxy: false,
     });
+  });
+
+  it('marks a line with an unclosed quote unreadable, and reads the lines after it', () => {
+    const broken = [
+      'Name,Set code,Collector number,Foil,Quantity',
+      '"Sol Ring,C21,263,normal,1',
+      'Null Rod,WTH,154,normal,3',
+    ].join('\n');
+    expect(
+      lines(broken).map((line) => [line.lineNo, line.unreadable, line.name, line.quantity]),
+    ).toEqual([
+      [2, true, '"Sol Ring,C21,263,normal,1', ''],
+      [3, false, 'Null Rod', '3'],
+    ]);
   });
 
   it('keeps the line as it was in the file', () => {
@@ -209,6 +242,38 @@ describe('card list', () => {
       [7, '4', 'Force of Will'],
       [10, '2', 'Null Rod'],
     ]);
+  });
+
+  it('reads a line however much white space is in it', () => {
+    expect(lines('4   Brainstorm \t (ICE)   61   *F*')[0]).toMatchObject({
+      quantity: '4',
+      name: 'Brainstorm',
+      setCode: 'ICE',
+      collectorNumber: '61',
+      finish: 'foil',
+    });
+  });
+
+  it('is not slowed by a line written to make a pattern try every way to match', () => {
+    const hostile = [
+      // Tags that could each begin in many places.
+      `1 a${'  #'.repeat(60)}x#`,
+      `1 a${' #!'.repeat(2000)}`,
+      // Long runs of white space, and a line as long as a file.
+      `1 a${' '.repeat(100_000)}b`,
+      `4${'x '.repeat(50_000)}`,
+      `1 ${'('.repeat(50_000)}`,
+      `SB:${' '.repeat(100_000)}1 a`,
+      'a'.repeat(4_000_000),
+    ].join('\n');
+    const started = Date.now();
+    const outcome = parseImport(`4 Brainstorm\n${hostile}`, 'text');
+    expect(Date.now() - started).toBeLessThan(2000);
+    expect(outcome.ok && outcome.lines.length).toBe(8);
+    // A line too long to be a card line is kept, cut short, and not read.
+    const last = outcome.ok ? outcome.lines.at(-1) : undefined;
+    expect(last).toMatchObject({ unreadable: true });
+    expect(last?.text.length).toBeLessThanOrEqual(1000);
   });
 
   it('marks a line that is not a card line, and keeps it', () => {

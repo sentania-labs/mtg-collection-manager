@@ -36,6 +36,12 @@ import {
 
 /** The most text one import may carry. A ManaBox line is about 150 bytes. */
 const MAX_IMPORT_BYTES = 8 * 1024 * 1024;
+/**
+ * The request that carries it. The text travels as a JSON string, where every
+ * quote and line end is two bytes: a Moxfield export, all quoted fields, grows
+ * by a quarter.
+ */
+const MAX_IMPORT_REQUEST_BYTES = 12 * 1024 * 1024;
 
 const importErrors = { 400: errors[400], 401: errors[401], 404: errors[404], 409: errors[409] };
 
@@ -195,7 +201,7 @@ export const importRoutes =
       '',
       {
         // A whole collection as text, where every other request is a few fields.
-        bodyLimit: MAX_IMPORT_BYTES + 64 * 1024,
+        bodyLimit: MAX_IMPORT_REQUEST_BYTES,
         schema: {
           tags: ['imports'],
           summary: 'Preview a file',
@@ -395,7 +401,8 @@ export const importRoutes =
             409,
             'preview_changed',
             'Your collection has changed since this preview. Nothing was imported; look at the preview again.',
-            { import: outcome.import },
+            // Through the schema, as a 200 would be, so it carries what one would.
+            { import: importSchema.parse(outcome.import) },
           );
         }
         return { import: outcome.import };
@@ -409,7 +416,7 @@ export const importRoutes =
           tags: ['imports'],
           summary: 'Take a committed import back out of your collection',
           description:
-            'Every lot the import changed is changed back by the same amount. Answers 409 `import_changed_since`, with nothing changed, when cards it added have since been moved or removed.',
+            'Every lot the import changed is changed back by the same amount. Answers 409 `import_changed_since`, with nothing changed, when cards it added are no longer in the lot it put them in: removed, joined to another lot, or since identified as a copy. A lot moved as a whole is still that lot, and its cards are taken back from where it is now.',
           params: idParams,
           response: { 200: z.object({ import: importSchema }), ...importErrors },
         },

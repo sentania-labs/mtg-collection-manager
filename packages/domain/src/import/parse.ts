@@ -73,6 +73,10 @@ export type ParseOutcome =
 
 const TEXT_MAX = 1000;
 const FIELD_MAX = 200;
+/** A line of a card list longer than this is not a card line, and is not looked at any closer. */
+const LINE_MAX = 400;
+/** The most of a file's other columns kept with one line. */
+const EXTRA_MAX = 40;
 
 const clip = (value: string, max = FIELD_MAX) => (value.length > max ? value.slice(0, max) : value);
 
@@ -193,12 +197,34 @@ function readCsv(records: readonly CsvRecord[], format: CsvFormat): ParseOutcome
   const used = new Set(Object.values(at).filter((position) => position >= 0));
 
   const lines = rows.map((record): ParsedLine => {
-    const field = (position: number) => (position < 0 ? '' : (record.fields[position] ?? ''));
+    const field = (position: number) =>
+      position < 0 || record.malformed ? '' : (record.fields[position] ?? '');
     const extra: Record<string, string> = {};
+    let kept = 0;
     header.fields.forEach((title, position) => {
       const value = record.fields[position] ?? '';
-      if (!used.has(position) && title !== '' && value !== '') extra[clip(title)] = clip(value);
+      if (record.malformed || used.has(position) || title === '' || value === '') return;
+      if (kept < EXTRA_MAX) extra[clip(title)] = clip(value);
+      kept += 1;
     });
+    if (record.malformed) {
+      // A quote that is never closed. The line is kept, to be shown as it is.
+      return {
+        lineNo: record.line,
+        text: clip(record.text, TEXT_MAX),
+        name: clip(record.text.trim()),
+        setCode: '',
+        collectorNumber: '',
+        scryfallId: '',
+        quantity: '',
+        finish: '',
+        condition: '',
+        language: '',
+        unreadable: true,
+        proxy: false,
+        extra,
+      };
+    }
     return {
       lineNo: record.line,
       text: clip(record.text, TEXT_MAX),
@@ -235,15 +261,22 @@ const TEXT_LINE = /^(?:SB:\s*)?(\d+)\s*x?\s+(\S.*)$/i;
 /** A finish marker at the end of a line, as Moxfield writes it: `*F*` foil, `*E*` etched. */
 const FINISH_MARK = /\s+\*(F|E)\*$/i;
 
-/** Moxfield's tags, after everything else on the line: `#Lands`, `#!Ramp`. */
-const TAGS = /(\s+#!?[^#]*)+$/;
+/** Moxfield's tags come after everything else on the line: `#Lands`, `#!Ramp`. */
+const TAGS_START = ' #';
 
 /** "(MMQ) 61" or "(MMQ)" at the end of a line: a set code and maybe a collector number. */
 const PRINTING = /^(.*\S)\s+\(([A-Za-z0-9]{2,8})\)(?:\s+(\S+))?$/;
 
 function readTextLine(text: string, lineNo: number): ParsedLine | undefined {
-  const trimmed = text.trim();
-  if (trimmed === '' || SECTION.test(trimmed) || /^(\/\/|#)/.test(trimmed)) return undefined;
+  const whole = text.trim();
+  if (whole === '') return undefined;
+  // A line too long to be a card line is not matched against anything: the
+  // file can be megabytes, all of it one line, and none of the patterns below
+  // is meant for that. On what is left, every run of white space becomes one
+  // space, so that no pattern has a run to try every split of.
+  const tooLong = whole.length > LINE_MAX;
+  const trimmed = tooLong ? whole.slice(0, LINE_MAX) : whole.replace(/\s+/g, ' ');
+  if (!tooLong && (SECTION.test(trimmed) || /^(\/\/|#)/.test(trimmed))) return undefined;
   const blank = {
     lineNo,
     text: clip(trimmed, TEXT_MAX),
@@ -256,10 +289,12 @@ function readTextLine(text: string, lineNo: number): ParsedLine | undefined {
     proxy: false,
     extra: {},
   };
-  const match = TEXT_LINE.exec(trimmed);
+  const match = tooLong ? null : TEXT_LINE.exec(trimmed);
   if (!match) return { ...blank, name: clip(trimmed), quantity: '', unreadable: true };
 
-  let rest = (match[2] ?? '').replace(TAGS, '');
+  let rest = match[2] ?? '';
+  const tags = rest.indexOf(TAGS_START);
+  if (tags >= 0) rest = rest.slice(0, tags);
   let finish = '';
   const mark = FINISH_MARK.exec(rest);
   if (mark) {

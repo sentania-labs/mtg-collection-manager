@@ -132,7 +132,8 @@ export function lotSelect(imported: RawBuilder<unknown> = sql`NULL::integer`): R
            (SELECT max(b.number)
               FROM inventory_ledger g
               JOIN import_batch b ON b.id = g.import_batch_id
-             WHERE g.lot_id = l.id AND g.reason = 'import' AND b.status = 'committed'
+             WHERE g.lot_id = l.id AND g.reason = 'import' AND g.delta > 0
+               AND b.status = 'committed'
            ) AS last_import_number,
            ${imported} AS imported_quantity
       FROM ${LOT_FROM}`;
@@ -365,6 +366,9 @@ export async function setLotQuantity(
       locationId: lot.location?.id ?? null,
     });
     if (twin) {
+      if (twin.quantity + quantity > MAX_LOT_QUANTITY) {
+        throw invalid(`A lot holds at most ${MAX_LOT_QUANTITY} cards.`);
+      }
       await changeQuantity(scope, twin.id, quantity, 'adjust');
       return requireLot(scope, twin.id);
     }

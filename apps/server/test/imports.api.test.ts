@@ -807,6 +807,10 @@ describe('import API', () => {
       const set = await api.commit(again.id);
       expect((await api.lot(rod?.id ?? '')).quantity).toBe(2);
       expect((await api.lot(force?.id ?? '')).quantity).toBe(4);
+      // "The import that added cards to this lot": the second added to one
+      // lot and only took from the other.
+      expect((await api.lot(force?.id ?? '')).lastImport?.number).toBe(2);
+      expect((await api.lot(rod?.id ?? '')).lastImport?.number).toBe(1);
       expect(await unbalancedLots(id)).toBe(0);
 
       // And undoing that puts the hand-made quantities back.
@@ -860,6 +864,61 @@ describe('import API', () => {
       // Committing what is now shown works.
       await api.commit(preview.id);
       expect((await api.collection()).collection.cards).toBe(2);
+    });
+
+    it('is noticed when the place the cards were going is removed', async () => {
+      const { api } = await account();
+      const binder = await api.addLocation('Binder A');
+      const preview = await api.preview({ text: '2 Null Rod (WTH) 154', locationId: binder.id });
+      await api.call('DELETE', `/locations/${binder.id}`, undefined, 204);
+
+      const error = await api.fails('POST', `/imports/${preview.id}/commit`, {}, 409);
+      expect(error.code).toBe('preview_changed');
+      expect((error.details as { import: Import }).import.location).toBeNull();
+      expect((await api.collection()).collection.cards).toBe(0);
+
+      // Looked at again, and committed as it now stands: nowhere in particular.
+      await api.commit(preview.id);
+      expect((await api.collection()).cards[0]?.lots[0]).toMatchObject({
+        quantity: 2,
+        location: null,
+      });
+    });
+
+    it('is noticed when the lines would do something else, though the totals are the same', async () => {
+      const { api } = await account();
+      const rod = await api.add({
+        printingId: printing('Null Rod', 'wth', '154'),
+        finish: 'nonfoil',
+        quantity: 2,
+      });
+      const seance = await api.add({
+        printingId: printing('Séance', 'dka', '20'),
+        finish: 'nonfoil',
+        quantity: 4,
+      });
+      // Set to three each: one more Null Rod, one fewer Séance.
+      const preview = await api.preview({
+        text: '3 Null Rod (WTH) 154\n3 Séance (DKA) 20',
+        mode: 'set',
+      });
+      expect(preview.summary).toMatchObject({
+        cardsAdded: 1,
+        cardsRemoved: 1,
+        collectionBefore: 6,
+      });
+      // The two swap quantities: every total the preview shows stays as it was.
+      await api.patchLot(rod.id, { quantity: 4 });
+      await api.patchLot(seance.id, { quantity: 2 });
+
+      const error = await api.fails('POST', `/imports/${preview.id}/commit`, {}, 409);
+      expect(error.code).toBe('preview_changed');
+      expect((error.details as { import: Import }).import.summary).toMatchObject({
+        cardsAdded: 1,
+        cardsRemoved: 1,
+        collectionBefore: 6,
+      });
+      expect((await api.lot(rod.id)).quantity).toBe(4);
     });
 
     it('commits with no request body at all', async () => {
@@ -943,6 +1002,41 @@ describe('import API', () => {
       expect((await api.lot(rod?.id ?? '')).quantity).toBe(1);
     });
 
+    it('is refused when cards it took away have since been added again elsewhere', async () => {
+      const { api } = await account();
+      const rod = { printingId: printing('Null Rod', 'wth', '154'), finish: 'nonfoil' };
+      const old = await api.add({ ...rod, quantity: 5 });
+      // Set to two: the import takes three away.
+      const set = await api.commit(
+        (await api.preview({ text: '2 Null Rod (WTH) 154', mode: 'set' })).id,
+      );
+      // The lot is then emptied, and the same cards start a new lot.
+      await api.patchLot(old.id, { quantity: 0 });
+      const fresh = await api.add({ ...rod, quantity: 1 });
+      expect(fresh.id).not.toBe(old.id);
+
+      // Undoing would refill the old lot beside the new one.
+      const error = await api.fails('POST', `/imports/${set.id}/undo`, undefined, 409);
+      expect(error.code).toBe('import_changed_since');
+      expect((await api.lot(old.id)).quantity).toBe(0);
+      expect((await api.lot(fresh.id)).quantity).toBe(1);
+      expect((await api.import(set.id)).status).toBe('committed');
+    });
+
+    it('takes the cards back from wherever their lot has been moved to', async () => {
+      const { api } = await account();
+      const shelf = await api.addLocation('Shelf');
+      const committed = await api.commit((await api.preview({ text: '3 Null Rod (WTH) 154' })).id);
+      const lot = (await api.collection()).cards[0]?.lots[0];
+      await api.patchLot(lot?.id ?? '', { locationId: shelf.id, condition: 'LP' });
+      await api.undo(committed.id);
+      expect(await api.lot(lot?.id ?? '')).toMatchObject({
+        quantity: 0,
+        location: { name: 'Shelf' },
+      });
+      expect((await api.collection()).collection.cards).toBe(0);
+    });
+
     it('is only for imports that were committed', async () => {
       const { api } = await account();
       const preview = await api.preview({ text: '1 Null Rod (WTH) 154' });
@@ -1000,6 +1094,80 @@ describe('import API', () => {
       await api.commit(preview.id);
       expect((await api.lot(rod.id)).quantity).toBe(3);
       expect((await api.collection()).collection.cards).toBe(5);
+    });
+  });
+
+  describe('a lot that would be past the most a lot holds', () => {
+    it('is a problem on the line, by one line or by lines that add up', async () => {
+      const { api } = await account();
+      const rod = await api.add({
+        printingId: printing('Null Rod', 'wth', '154'),
+        finish: 'nonfoil',
+        quantity: 100_000,
+      });
+      const preview = await api.preview({
+        text: [
+          '1 Null Rod (WTH) 154',
+          '60000 Séance (DKA) 20',
+          '60000 Séance (DKA) 20',
+          '100000 Oko, Thief of Crowns (ELD) 197',
+        ].join('\n'),
+      });
+      const rows = byLine(await api.rows(preview.id));
+      expect([1, 2, 3, 4].map((line) => [rows.get(line)?.status, rows.get(line)?.issue])).toEqual([
+        ['problem', 'lot_full'],
+        ['problem', 'lot_full'],
+        ['problem', 'lot_full'],
+        ['new', null],
+      ]);
+      expect(rows.get(1)?.message).toBe('A lot holds at most 100000 cards; this would make 100001');
+      await api.commit(preview.id);
+      expect((await api.lot(rod.id)).quantity).toBe(100_000);
+      expect((await api.collection()).collection.cards).toBe(200_000);
+    });
+
+    it('does not fail the preview of a file whose quantities add up past any number', async () => {
+      const { api } = await account();
+      const preview = await api.preview({
+        text: Array.from({ length: 3000 }, () => '100000 Null Rod (WTH) 154').join('\n'),
+      });
+      expect(preview.summary).toMatchObject({ lines: 3000, problem: 3000, delta: 0 });
+    });
+  });
+
+  describe('a file with a quote that is never closed', () => {
+    it('has that line reported and every other line classified', async () => {
+      const { api } = await account();
+      const preview = await api.preview({
+        text: [
+          'Name,Set code,Collector number,Foil,Quantity,Condition,Language',
+          'Null Rod,WTH,154,normal,3,near_mint,en',
+          '"Oko, Thief of Crowns,ELD,197,normal,2,near_mint,en',
+          'Force of Will,ALL,28,normal,1,near_mint,en',
+          'Séance,DKA,20,normal,2,near_mint,en',
+        ].join('\n'),
+      });
+      expect(preview.summary).toMatchObject({ lines: 4, new: 3, problem: 1, delta: 6 });
+      const rows = byLine(await api.rows(preview.id));
+      expect(rows.get(3)).toMatchObject({
+        status: 'problem',
+        issue: 'unreadable',
+        text: '"Oko, Thief of Crowns,ELD,197,normal,2,near_mint,en',
+      });
+      expect(rows.get(5)).toMatchObject({ status: 'new', card: { name: 'Séance' }, quantity: 2 });
+    });
+  });
+
+  describe('a card list written to be slow to read', () => {
+    it('is previewed as promptly as any other', async () => {
+      const { api } = await account();
+      const started = Date.now();
+      const preview = await api.preview({
+        text: `2 Null Rod (WTH) 154\n1 a${'  #'.repeat(60)}x#\n1 a${' '.repeat(200_000)}b`,
+        format: 'text',
+      });
+      expect(Date.now() - started).toBeLessThan(5000);
+      expect(preview.summary).toMatchObject({ lines: 3, new: 1, problem: 2 });
     });
   });
 
@@ -1127,10 +1295,29 @@ describe('import API', () => {
     });
 
     it('is refused when it is larger than an import may be', async () => {
-      const response = await api.client.request('POST', '/imports', {
+      // More text than one import holds.
+      const long = await api.client.request('POST', '/imports', {
         text: '1 Null Rod (WTH) 154\n'.repeat(420_000),
       });
-      expect(response.statusCode).toBe(413);
+      expect(long.statusCode).toBe(400);
+      // More than the request that carries one may be.
+      const huge = await api.client.request('POST', '/imports', {
+        text: '1 Null Rod (WTH) 154\n'.repeat(620_000),
+      });
+      expect(huge.statusCode).toBe(413);
+    });
+
+    it('is accepted at the size one import may be, quotes and all', async () => {
+      // A Moxfield export, every field quoted: as JSON it is a quarter larger
+      // than the text, which the request limit has to leave room for.
+      const header =
+        '"Count","Tradelist Count","Name","Edition","Condition","Language","Foil","Tags","Last Modified","Collector Number","Alter","Proxy","Purchase Price"';
+      const line =
+        '"1","1","Null Rod","wth","Near Mint","English","","","2026-02-02 03:43:11.113000","154","False","False",""';
+      const text = [header, ...Array.from({ length: 24_000 }, () => line)].join('\n');
+      const preview = await api.preview({ text });
+      expect(preview.summary).toMatchObject({ lines: 24_000, new: 1, combined: 23_999 });
+      await api.call('DELETE', `/imports/${preview.id}`, undefined, 204);
     });
 
     it('leaves nothing behind', async () => {

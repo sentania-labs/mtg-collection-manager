@@ -108,6 +108,33 @@ describe('reconcileImport, adding', () => {
     expect(summary).toMatchObject({ needsPrinting: 1, problem: 1, new: 1, delta: 1 });
   });
 
+  it('will not take a lot past the most a lot holds, by one line or by several', () => {
+    const full = reconcileImport([card(2, 'a', 1)], 'add', owned([['a', 100_000]]));
+    expect(full.lines[0]).toMatchObject({
+      status: 'problem',
+      issue: 'lot_full',
+      delta: 0,
+      lotQuantityBefore: 100_000,
+    });
+    expect(full.lines[0]?.message).toBe('A lot holds at most 100000 cards; this would make 100001');
+    expect(full.summary).toMatchObject({ problem: 1, delta: 0, lotsChanged: 0 });
+
+    const together = reconcileImport(
+      [card(2, 'b', 60_000), card(3, 'b', 60_000)],
+      'add',
+      owned([]),
+    );
+    expect(together.lines.map((line) => [line.status, line.issue])).toEqual([
+      ['problem', 'lot_full'],
+      ['problem', 'lot_full'],
+    ]);
+    // Exactly the most is allowed.
+    expect(reconcileImport([card(2, 'c', 100_000)], 'add', owned([])).lines[0]).toMatchObject({
+      status: 'new',
+      delta: 100_000,
+    });
+  });
+
   it('counts every line in exactly one class', () => {
     const { summary } = reconcileImport(
       [
