@@ -141,6 +141,20 @@ describe('automatic revisions', () => {
     );
   });
 
+  it('does not restart the idle wait when an edit changes nothing', async () => {
+    const deck = await alice.api.create('Repeated');
+    await alice.api.paste(deck.id, '4 Force of Will');
+    await leftAlone(alice, deck.id, 45);
+    const before = (await alice.api.deck(deck.id)).listChangedAt;
+
+    await alice.api.set(deck.id, card('Force of Will'), { main: 4 });
+    await alice.api.remove(deck.id, card('Null Rod'));
+    expect((await alice.api.deck(deck.id)).listChangedAt).toBe(before);
+
+    await alice.api.set(deck.id, card('Force of Will'), { main: 3 });
+    expect((await alice.api.deck(deck.id)).listChangedAt).not.toBe(before);
+  });
+
   it('takes none when nothing is unsaved, however long the deck is left', async () => {
     const saved = await alice.api.create('All saved');
     await alice.api.paste(saved.id, '4 Force of Will');

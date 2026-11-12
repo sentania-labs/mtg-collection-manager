@@ -291,8 +291,14 @@ async function writeCard(
   scope: ActorScope,
   deckId: string,
   oracleId: string,
+  before: CardPlace,
   place: CardPlace,
 ): Promise<void> {
+  const unchanged =
+    before.main === place.main &&
+    before.side === place.side &&
+    (place.main + place.side === 0 || before.printingId === place.printingId);
+  if (unchanged) return;
   const owner = scope.actor.userId;
   await scope.trx
     .deleteFrom('deck_entry')
@@ -358,7 +364,7 @@ export async function addDeckCard(
     { zone: input.zone, oracleId: input.oracleId, printingId: next.printingId, quantity: 1 },
   ]);
   if (place[input.zone] === 0) await checkRoom(scope, deckId, 1);
-  await writeCard(scope, deckId, input.oracleId, next);
+  await writeCard(scope, deckId, input.oracleId, place, next);
   return getDeck(scope, deckId);
 }
 
@@ -393,7 +399,7 @@ export async function setDeckCard(
     const after = Number(next.main > 0) + Number(next.side > 0);
     if (after > before) await checkRoom(scope, deckId, after - before);
   }
-  await writeCard(scope, deckId, oracleId, next);
+  await writeCard(scope, deckId, oracleId, place, next);
   return getDeck(scope, deckId);
 }
 
@@ -404,7 +410,8 @@ export async function removeDeckCard(
   oracleId: string,
 ): Promise<DeckView> {
   await lockDeck(scope, deckId);
-  await writeCard(scope, deckId, oracleId, { main: 0, side: 0, printingId: null });
+  const place = await placeOf(scope, deckId, oracleId);
+  await writeCard(scope, deckId, oracleId, place, { main: 0, side: 0, printingId: null });
   return getDeck(scope, deckId);
 }
 
