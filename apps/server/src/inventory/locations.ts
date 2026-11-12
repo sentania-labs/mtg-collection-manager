@@ -91,7 +91,7 @@ export async function listLocations(scope: ActorScope): Promise<LocationView[]> 
 function comparePaths(a: string[], b: string[]): number {
   const shared = Math.min(a.length, b.length);
   for (let i = 0; i < shared; i += 1) {
-    const order = a[i]!.localeCompare(b[i]!, 'en', { sensitivity: 'base' });
+    const order = String(a[i]).localeCompare(String(b[i]), 'en', { sensitivity: 'base' });
     if (order !== 0) return order;
   }
   return a.length - b.length;
