@@ -9,7 +9,6 @@ import { SignInView } from './views/SignInView';
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
-  const [needsSetup, setNeedsSetup] = useState(false);
   const [route, setRoute] = useState<string>('cards');
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
@@ -35,9 +34,7 @@ export const App: React.FC = () => {
   useEffect(() => {
     const handleHash = () => {
       const hash = window.location.hash.replace(/^#\/?/, '').split('/')[0] ?? '';
-      if (hash === 'setup') {
-        setRoute('setup');
-      } else if (hash === 'login') {
+      if (hash === 'login') {
         setRoute('login');
       } else {
         setRoute('cards');
@@ -55,22 +52,17 @@ export const App: React.FC = () => {
     window.location.hash = `#/${newRoute}`;
   };
 
-  // Check auth and setup status on mount
+  // Check auth status on mount
   useEffect(() => {
     async function init() {
       try {
-        const setupRes = await api.getSetupStatus().catch(() => ({ needsSetup: false }));
-        setNeedsSetup(setupRes.needsSetup);
-
         const meRes = await api.getMe();
         if (meRes?.user) {
           setUser(meRes.user);
           if (window.location.hash === '#/login' || window.location.hash === '#/setup') {
             navigate('cards');
           }
-        } else if (setupRes.needsSetup) {
-          navigate('setup');
-        } else if (window.location.hash !== '#/setup') {
+        } else {
           navigate('login');
         }
       } catch {
@@ -126,12 +118,10 @@ export const App: React.FC = () => {
       />
 
       <main id="main" tabIndex={-1}>
-        {route === 'login' || route === 'setup' || (!user && !needsSetup) ? (
+        {route === 'login' || !user ? (
           <SignInView
-            needsSetup={needsSetup || route === 'setup'}
             onSuccess={(authedUser) => {
               setUser(authedUser);
-              setNeedsSetup(false);
               navigate('cards');
               // Reload catalog status once signed in
               api

@@ -11,6 +11,19 @@ const FORMAT_LABELS: Record<string, string> = {
   pauper: 'Pauper',
 };
 
+const FORMAT_DISPLAY_NAMES: Record<string, string> = {
+  competitivebrawl: 'Competitive Brawl',
+  paupercommander: 'Pauper Commander',
+  predh: 'Pre-DH',
+  oldschool: 'Old School',
+  standardbrawl: 'Standard Brawl',
+  tlr: 'Two-Headed Giant / TLR',
+};
+
+const formatOptionLabel = (f: string): string => {
+  return FORMAT_DISPLAY_NAMES[f] ?? f.charAt(0).toUpperCase() + f.slice(1);
+};
+
 const formatLegality = (leg: string): string => {
   switch (leg) {
     case 'legal':
@@ -303,7 +316,7 @@ export const CardSearchView: React.FC = () => {
             <option value="">All formats</option>
             {formats.map((f) => (
               <option key={f} value={f}>
-                {f.charAt(0).toUpperCase() + f.slice(1)}
+                {formatOptionLabel(f)}
               </option>
             ))}
           </select>

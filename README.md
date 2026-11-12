@@ -42,10 +42,12 @@ Card data and images are provided by [Scryfall](https://scryfall.com). Arcana is
 ### Run it
 
 ```sh
-cp .env.example .env      # fill it in; there are no default passwords
+cp .env.example .env      # set ADMIN_USERNAME and ADMIN_PASSWORD (min 12 chars) for first start
 docker compose up -d --build
 curl http://127.0.0.1:8080/readyz
 ```
+
+On first start, Arcana provisions the initial administrator account automatically from `ADMIN_USERNAME` and `ADMIN_PASSWORD`. Once the administrator exists, those environment variables are no longer read and users sign in directly at `http://127.0.0.1:8080`.
 
 The API is described at `http://127.0.0.1:8080/api/v1/openapi.json`. There are no cards until the first sync; [Deploying](./docs/DEPLOYMENT.md#card-data) says how to start one.
 

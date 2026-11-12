@@ -5,10 +5,6 @@ export interface User {
   disabled: boolean;
 }
 
-export interface SetupStatus {
-  needsSetup: boolean;
-}
-
 export interface CatalogStatus {
   dataAsOf: string | null;
   lastCheckedAt: string | null;
@@ -149,17 +145,6 @@ export const api = {
       }
       throw e;
     }
-  },
-
-  async getSetupStatus(): Promise<SetupStatus> {
-    return request<SetupStatus>('/api/v1/auth/setup');
-  },
-
-  async setup(credentials: { username: string; password: string }): Promise<{ user: User }> {
-    return request<{ user: User }>('/api/v1/auth/setup', {
-      method: 'POST',
-      body: JSON.stringify(credentials),
-    });
   },
 
   async login(credentials: { username: string; password: string }): Promise<{ user: User }> {

@@ -1,6 +1,47 @@
 import React, { useEffect, useState } from 'react';
 import { api, ApiError, type SettingItem, type User } from '../api/client';
 
+interface SettingMeta {
+  label: string;
+  description: string;
+}
+
+const SETTING_META: Record<string, SettingMeta> = {
+  'session.lifetime_hours': {
+    label: 'Sign-in session lifetime (hours)',
+    description: 'How long a user stays signed in before needing to enter their password again.',
+  },
+  'log.level': {
+    label: 'Server log level',
+    description: 'Minimum severity of server log events emitted to the console.',
+  },
+  'network.trusted_proxy_hops': {
+    label: 'Reverse proxy count',
+    description: 'Number of reverse proxies forwarding client requests in front of Arcana.',
+  },
+  'catalog.sync_schedule': {
+    label: 'Card data refresh schedule',
+    description: 'How frequently the background worker checks for new card data and price updates.',
+  },
+  'catalog.sync_hour_utc': {
+    label: 'Card data refresh hour (UTC)',
+    description: 'UTC hour of the day (0–23) when scheduled card data refresh runs.',
+  },
+  'catalog.image_cache_max_mb': {
+    label: 'Card image cache limit (MB)',
+    description: 'Maximum disk space allocated for locally cached card pictures.',
+  },
+};
+
+const getSettingMeta = (key: string): SettingMeta => {
+  return (
+    SETTING_META[key] ?? {
+      label: key.replace(/[._]/g, ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+      description: 'System configuration setting.',
+    }
+  );
+};
+
 interface AccountSettingsModalProps {
   user: User;
   density: 'compact' | 'comfortable';
@@ -81,7 +122,8 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     setAdminSuccess(null);
     try {
       await api.updateAdminSetting(key, val);
-      setAdminSuccess(`Setting ${key} updated.`);
+      const meta = getSettingMeta(key);
+      setAdminSuccess(`${meta.label} saved.`);
       setAdminSettings((prev) =>
         prev ? prev.map((s) => (s.key === key ? { ...s, value: val } : s)) : null,
       );
@@ -196,66 +238,69 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
 
             {adminSettings && (
               <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-                {adminSettings.map((s) => (
-                  <div
-                    key={s.key}
-                    style={{
-                      borderBottom: '1px solid var(--line2)',
-                      paddingBottom: 8,
-                      fontSize: 12,
-                    }}
-                  >
-                    <div style={{ fontWeight: 700, color: 'var(--tx)' }}>{s.key}</div>
-                    <div className="mut" style={{ marginBottom: 4 }}>
-                      {s.description}
-                    </div>
-                    {s.key === 'log.level' ? (
-                      <select
-                        value={String(s.value)}
-                        aria-label={`Setting: ${s.key}`}
-                        onChange={(e) => {
-                          void handleUpdateSetting(s.key, e.target.value);
-                        }}
-                      >
-                        {['debug', 'info', 'warn', 'error'].map((lvl) => (
-                          <option key={lvl} value={lvl}>
-                            {lvl}
-                          </option>
-                        ))}
-                      </select>
-                    ) : s.key === 'catalog.sync_schedule' ? (
-                      <select
-                        value={String(s.value)}
-                        aria-label={`Setting: ${s.key}`}
-                        onChange={(e) => {
-                          void handleUpdateSetting(s.key, e.target.value);
-                        }}
-                      >
-                        {['off', 'daily', 'weekly'].map((sched) => (
-                          <option key={sched} value={sched}>
-                            {sched}
-                          </option>
-                        ))}
-                      </select>
-                    ) : (
-                      <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
-                        <input
-                          type="number"
-                          defaultValue={Number(s.value)}
-                          aria-label={`Setting: ${s.key}`}
-                          style={{ width: 100 }}
-                          onBlur={(e) => {
-                            const val = Number(e.target.value);
-                            if (!Number.isNaN(val) && val !== s.value) {
-                              void handleUpdateSetting(s.key, val);
-                            }
-                          }}
-                        />
-                        <span className="dim">default: {String(s.default)}</span>
+                {adminSettings.map((s) => {
+                  const meta = getSettingMeta(s.key);
+                  return (
+                    <div
+                      key={s.key}
+                      style={{
+                        borderBottom: '1px solid var(--line2)',
+                        paddingBottom: 8,
+                        fontSize: 12,
+                      }}
+                    >
+                      <div style={{ fontWeight: 700, color: 'var(--tx)' }}>{meta.label}</div>
+                      <div className="mut" style={{ marginBottom: 4 }}>
+                        {meta.description}
                       </div>
-                    )}
-                  </div>
-                ))}
+                      {s.key === 'log.level' ? (
+                        <select
+                          value={String(s.value)}
+                          aria-label={meta.label}
+                          onChange={(e) => {
+                            void handleUpdateSetting(s.key, e.target.value);
+                          }}
+                        >
+                          {['debug', 'info', 'warn', 'error'].map((lvl) => (
+                            <option key={lvl} value={lvl}>
+                              {lvl}
+                            </option>
+                          ))}
+                        </select>
+                      ) : s.key === 'catalog.sync_schedule' ? (
+                        <select
+                          value={String(s.value)}
+                          aria-label={meta.label}
+                          onChange={(e) => {
+                            void handleUpdateSetting(s.key, e.target.value);
+                          }}
+                        >
+                          {['off', 'daily', 'weekly'].map((sched) => (
+                            <option key={sched} value={sched}>
+                              {sched}
+                            </option>
+                          ))}
+                        </select>
+                      ) : (
+                        <div style={{ display: 'flex', gap: 6, alignItems: 'center' }}>
+                          <input
+                            type="number"
+                            defaultValue={Number(s.value)}
+                            aria-label={meta.label}
+                            style={{ width: 100 }}
+                            onBlur={(e) => {
+                              const val = Number(e.target.value);
+                              if (!Number.isNaN(val) && val !== s.value) {
+                                void handleUpdateSetting(s.key, val);
+                              }
+                            }}
+                          />
+                          <span className="dim">default: {String(s.default)}</span>
+                        </div>
+                      )}
+                    </div>
+                  );
+                })}
               </div>
             )}
           </section>
