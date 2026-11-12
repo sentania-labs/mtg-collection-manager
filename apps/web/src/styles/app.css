@@ -306,6 +306,199 @@ textarea::placeholder {
   color: #fff;
 }
 
+/* Color pip buttons */
+.pip {
+  display: inline-block;
+  width: 24px;
+  height: 24px;
+  border-radius: 50%;
+  border: 1px solid #777;
+  background: none;
+  color: var(--mut);
+  font-size: 12px;
+  font-weight: 700;
+  cursor: pointer;
+  padding: 0;
+  line-height: 22px;
+  text-align: center;
+}
+.pip[aria-pressed='true'] {
+  color: #111;
+  border-color: transparent;
+}
+.pip[aria-pressed='true'].cW {
+  background: #ebe5c9;
+}
+.pip[aria-pressed='true'].cU {
+  background: #9cc6e6;
+}
+.pip[aria-pressed='true'].cB {
+  background: #b3aaa8;
+}
+.pip[aria-pressed='true'].cR {
+  background: #eba48e;
+}
+.pip[aria-pressed='true'].cG {
+  background: #9dcca2;
+}
+.pip[aria-pressed='true'].cC {
+  background: #c9c9c9;
+}
+
+/* Filter chips */
+.fchip {
+  background: #3d2f48;
+  border: 1px solid #8a66a3;
+  border-radius: 2px;
+  color: #fff;
+  padding: 1px 6px;
+  min-height: 24px;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.fchip:hover {
+  border-color: #fff;
+}
+
+/* Stepper button controls */
+.st {
+  display: inline-flex;
+  align-items: center;
+  gap: 0;
+}
+.st b {
+  min-width: 16px;
+  text-align: center;
+  font-weight: 400;
+}
+.st button {
+  position: relative;
+  background: none;
+  border: 0;
+  padding: 0;
+  color: var(--mut);
+  cursor: pointer;
+  font-size: 14px;
+  line-height: 1;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 24px;
+  margin: -3px 0;
+}
+.st button::before {
+  content: '';
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 18px;
+  height: 18px;
+  transform: translate(-50%, -50%);
+  border: 1px solid #6a6a6a;
+  border-radius: 2px;
+}
+.st button:hover {
+  color: #fff;
+}
+.st button:hover::before {
+  border-color: var(--ac);
+}
+
+select.flat {
+  background: transparent;
+  border-color: transparent;
+  padding: 0;
+  min-height: 18px;
+  color: inherit;
+}
+select.flat:hover,
+select.flat:focus {
+  border-color: #6a6a6a;
+  background: #121212;
+}
+
+/* Collection lot subrow */
+tr.lot > td {
+  background: #202020;
+  color: #d4d4d4;
+}
+tr.lot > td:nth-child(2) {
+  padding-left: 21px;
+}
+
+/* Import row status and steps */
+.steps {
+  color: var(--mut);
+}
+.steps b {
+  color: var(--tx);
+}
+.s-new {
+  color: var(--add);
+}
+.s-merge {
+  color: #a9c8ee;
+}
+.s-amb {
+  color: var(--chg);
+}
+.s-err {
+  color: var(--del);
+}
+.s-dup,
+.s-same {
+  color: var(--mut);
+}
+tr.att > td {
+  background: #262318;
+}
+
+.empty {
+  padding: 20px 0;
+  color: var(--mut);
+}
+.empty b {
+  color: var(--tx);
+}
+.empty .acts {
+  margin-left: 8px;
+}
+
+.prog {
+  display: flex;
+  gap: 6px 12px;
+  align-items: center;
+  flex-wrap: wrap;
+  border-left: 2px solid #86659c;
+  background: #262129;
+  padding: 5px 8px;
+  margin: 4px 0;
+}
+progress {
+  width: 200px;
+  max-width: 50vw;
+  height: 8px;
+  accent-color: var(--ac);
+}
+textarea {
+  width: 100%;
+  font:
+    12px/1.35 ui-monospace,
+    Menlo,
+    Consolas,
+    monospace;
+  resize: vertical;
+  background: #121212;
+  color: var(--tx);
+  border: 1px solid #46384f;
+  border-radius: 2px;
+  padding: 6px 8px;
+}
+.sm {
+  display: none;
+}
+
 /* Mana symbols */
 .ms {
   display: inline-block;
@@ -776,6 +969,33 @@ kbd {
   }
   .hm {
     display: none !important;
+  }
+  .sm {
+    display: block;
+    color: var(--mut);
+    font-size: 12px;
+  }
+  tr.lot > td:nth-child(2) {
+    padding-left: 6px;
+  }
+  .st b {
+    min-width: 22px;
+  }
+  .st button {
+    width: 44px;
+    height: 44px;
+    margin: 0;
+    font-size: 18px;
+    color: var(--tx);
+  }
+  .st button::before,
+  .st button:hover::before {
+    width: 30px;
+    height: 30px;
+    border-color: #777;
+  }
+  .t .st button {
+    margin: -6px 0;
   }
   input[type='text'],
   input[type='search'],

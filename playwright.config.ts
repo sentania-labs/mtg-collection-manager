@@ -1,4 +1,9 @@
 import { defineConfig } from '@playwright/test';
+import fs from 'node:fs';
+
+const chromeExecutable =
+  process.env.PLAYWRIGHT_CHROME_PATH ||
+  (fs.existsSync('/usr/bin/google-chrome') ? '/usr/bin/google-chrome' : undefined);
 
 const config = {
   testDir: './e2e',
@@ -12,10 +17,8 @@ const config = {
     baseURL: process.env.BASE_URL || 'http://127.0.0.1:5173',
     trace: 'on-first-retry' as const,
     launchOptions: {
-      ...(process.env.PLAYWRIGHT_CHROME_PATH
-        ? { executablePath: process.env.PLAYWRIGHT_CHROME_PATH }
-        : {}),
-      args: process.env.PLAYWRIGHT_NO_SANDBOX ? ['--no-sandbox', '--disable-setuid-sandbox'] : [],
+      ...(chromeExecutable ? { executablePath: chromeExecutable } : {}),
+      args: ['--no-sandbox', '--disable-setuid-sandbox'],
     },
   },
   ...(!process.env.BASE_URL
