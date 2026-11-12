@@ -1,8 +1,14 @@
 import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, ActorScope } from '../src/db/runtime.js';
-import { addDeckCard, createDeck, importDeckText, setDeckCard } from '../src/decks/decks.js';
-import { restoreRevision, saveRevision } from '../src/decks/revisions.js';
+import {
+  addDeckCard,
+  createDeck,
+  getDeck,
+  importDeckText,
+  setDeckCard,
+} from '../src/decks/decks.js';
+import { compareVersions, restoreRevision, saveRevision } from '../src/decks/revisions.js';
 import { EMPTY_LIST_HASH } from '../src/decks/store.js';
 import { startTestApp, type TestApp } from './support/app.js';
 import { loadSample, sampleCards } from './support/catalog.js';
@@ -517,6 +523,55 @@ describe('deck revision invariants', () => {
         revision_count: revisions.rows.length,
         head: revisions.rows.length,
       });
+    });
+
+    it('holds a deck still while it is read, so a comparison is of one moment', async () => {
+      const { deckId } = await newDeck('Read while edited');
+      let edited = false;
+      let edit: Promise<unknown> = Promise.resolve();
+      const read = await asAlice(async (scope) => {
+        const first = await compareVersions(scope, deckId, 'current', 'current');
+        // An edit arrives while the reader is still reading.
+        edit = asAlice((other) =>
+          addDeckCard(other, deckId, { oracleId: dandan, zone: 'main', quantity: 1 }),
+        ).then(() => {
+          edited = true;
+        });
+        await new Promise((resolve) => setTimeout(resolve, 300));
+        const waiting = !edited;
+        // Everything the reader goes on to read is the deck it started with.
+        const second = await compareVersions(scope, deckId, 1, 'current');
+        const deck = await getDeck(scope, deckId);
+        return { first, second, deck, waiting };
+      });
+      expect(read.waiting).toBe(true);
+      expect(read.first).toMatchObject({ direction: 'same', identical: true });
+      expect(read.second).toMatchObject({ direction: 'same', identical: true });
+      expect(read.deck).toMatchObject({ mainCount: 4, sideCount: 2, dirty: false });
+      // The edit was only waiting its turn.
+      await edit;
+      expect(edited).toBe(true);
+      expect(await asAlice((scope) => getDeck(scope, deckId))).toMatchObject({
+        mainCount: 5,
+        dirty: true,
+      });
+    });
+
+    it('lets readers of one deck read together', async () => {
+      const { deckId } = await newDeck('Read together');
+      const started = Date.now();
+      await Promise.all(
+        Array.from({ length: 8 }, () =>
+          asAlice(async (scope) => {
+            await getDeck(scope, deckId);
+            await new Promise((resolve) => setTimeout(resolve, 200));
+            await compareVersions(scope, deckId, 1, 'current');
+          }),
+        ),
+      );
+      // Eight readers that each hold the deck for a fifth of a second, one after
+      // another, would take over a second and a half.
+      expect(Date.now() - started).toBeLessThan(1200);
     });
 
     it('adds every copy when the same card is added many times at once', async () => {

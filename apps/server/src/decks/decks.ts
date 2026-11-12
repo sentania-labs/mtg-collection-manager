@@ -24,6 +24,7 @@ import { catalogFormats, loadCards, loadOwned, loadPrintings } from './cards.js'
 import {
   copyRevisionToList,
   deckSummary,
+  holdDeck,
   loadDeck,
   loadDecks,
   loadEntries,
@@ -107,7 +108,7 @@ export async function listDecks(scope: ActorScope): Promise<DeckSummary[]> {
 }
 
 export async function getDeck(scope: ActorScope, id: string): Promise<DeckView> {
-  return deckView(scope, await loadDeck(scope, id));
+  return deckView(scope, await holdDeck(scope, id));
 }
 
 // ---------------------------------------------------------------------------
@@ -596,7 +597,7 @@ export async function exportDeckText(
   deckId: string,
   revisionNumber: number | undefined,
 ): Promise<{ name: string; revision: number | null; text: string }> {
-  const deck = await loadDeck(scope, deckId);
+  const deck = await holdDeck(scope, deckId);
   let entries: DeckEntry[];
   if (revisionNumber === undefined) {
     entries = await loadEntries(scope, deckId);
@@ -651,7 +652,7 @@ export async function searchDeckCards(
   deckId: string,
   query: { q: string; limit: number },
 ): Promise<{ cards: DeckSearchCard[]; hasMore: boolean; fuzzy: boolean }> {
-  const deck = await loadDeck(scope, deckId);
+  const deck = await holdDeck(scope, deckId);
   const found = await searchCards(catalogOf(scope), {
     q: query.q,
     extras: false,

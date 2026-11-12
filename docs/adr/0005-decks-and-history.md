@@ -183,6 +183,12 @@ deck's row. Revision numbers therefore have no gaps and no repeats, a
 revision is a snapshot of one consistent list, and two tabs adding the same
 card at once add two copies. Other decks are not affected.
 
+A read that takes several statements (a deck with its list, a history, a
+comparison) holds the same row with a shared lock, so what it returns is the
+deck at one moment: a comparison of the list with itself never finds a
+difference because an edit landed halfway through. Readers do not wait for
+each other; a change waits for the readers ahead of it.
+
 ### One printing per card per deck (decision D6)
 
 A deck chooses at most one printing for a card, or none ("any printing").

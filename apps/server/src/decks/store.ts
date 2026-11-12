@@ -19,7 +19,9 @@ import { notFound } from '../platform/errors.js';
  *
  * Every change to a deck starts by locking its row (`lockDeck`), so changes
  * to one deck take turns: revision numbers have no gaps and no duplicates,
- * and a revision is always a snapshot of one consistent list.
+ * and a revision is always a snapshot of one consistent list. Every read
+ * that takes several statements holds the row shared (`holdDeck`), so what
+ * it returns is the deck at one moment.
  *
  * Every query filters by the actor as well as relying on row-level security.
  */
@@ -192,6 +194,26 @@ export async function loadDeck(scope: ActorScope, id: string): Promise<DeckState
   const [deck] = await selectDecks(scope, sql`d.id = ${id} AND d.deleted_at IS NULL`);
   if (!deck) throw notFound('Deck');
   return deck;
+}
+
+/**
+ * Holds a deck still for the rest of the transaction and returns it as it is
+ * now. Every read of a deck that takes more than one statement starts here:
+ * the deck, its list and its revisions are read one after another, and an
+ * edit landing in between would give an answer that was never true at any
+ * one moment (a comparison of the list with itself that finds a difference,
+ * counts that are not the counts of the rows beside them).
+ *
+ * The lock is shared: readers do not wait for each other. A change waits for
+ * the readers that started before it, which is a few milliseconds.
+ */
+export async function holdDeck(scope: ActorScope, id: string): Promise<DeckState> {
+  const held = await sql`
+    SELECT 1 FROM deck d
+     WHERE d.owner_id = ${scope.actor.userId} AND d.id = ${id} AND d.deleted_at IS NULL
+       FOR SHARE`.execute(scope.trx);
+  if (held.rows.length === 0) throw notFound('Deck');
+  return loadDeck(scope, id);
 }
 
 /**

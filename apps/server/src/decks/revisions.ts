@@ -14,6 +14,7 @@ import { getDeck, type DeckView } from './decks.js';
 import {
   copyRevisionToList,
   deckSummary,
+  holdDeck,
   loadDeck,
   loadEntries,
   loadRevision,
@@ -188,7 +189,7 @@ export async function listRevisions(
   deckId: string,
   page: { limit: number; offset: number },
 ): Promise<RevisionList> {
-  const deck = await loadDeck(scope, deckId);
+  const deck = await holdDeck(scope, deckId);
   const found = await loadRevisions(scope, deckId, { limit: page.limit + 1, offset: page.offset });
   const revisions = found.slice(0, page.limit);
 
@@ -257,7 +258,7 @@ export async function getRevision(
   deckId: string,
   number: number,
 ): Promise<RevisionDetail> {
-  const deck = await loadDeck(scope, deckId);
+  const deck = await holdDeck(scope, deckId);
   return revisionDetail(scope, deck, await loadRevision(scope, deckId, number));
 }
 
@@ -271,7 +272,7 @@ export async function getRevisionAsOf(
   deckId: string,
   at: Date,
 ): Promise<RevisionDetail> {
-  const deck = await loadDeck(scope, deckId);
+  const deck = await holdDeck(scope, deckId);
   const revision = await loadRevisionAsOf(scope, deckId, at);
   if (!revision) {
     const [first] = await loadRevisionsByNumber(scope, deckId, [1]);
@@ -418,7 +419,7 @@ export async function compareVersions(
   fromRef: number | 'current',
   toRef: number | 'current',
 ): Promise<Comparison> {
-  const deck = await loadDeck(scope, deckId);
+  const deck = await holdDeck(scope, deckId);
   const from = await loadVersion(scope, deck, fromRef);
   const to = await loadVersion(scope, deck, toRef);
   const lookup = await lookupCards(scope, deck.format, [from.entries, to.entries]);
