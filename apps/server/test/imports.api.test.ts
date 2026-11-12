@@ -1631,7 +1631,7 @@ describe('import API', () => {
               typed('Trade binder', 'binder', 'Force of Will', 'ALL', '28'),
               typed('Commander', 'deck', 'Null Rod', 'WTH', '154'),
               typed('Wishlist', 'list', 'Stony Silence', 'MM3', '25'),
-              typed('Unsaid', '', 'Sol Ring', 'C21', '263'),
+              typed('Unsaid', '', 'Force of Negation', 'MH1', '52'),
             ),
           })
         ).id,

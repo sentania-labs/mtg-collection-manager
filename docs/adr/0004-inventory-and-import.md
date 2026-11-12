@@ -154,9 +154,9 @@ labels, and a card list has none). The name is matched against the account's
 own locations ignoring case and the white space around it, preferring a
 top-level location over one inside another; a name the account has none of
 is a location the commit makes, at the top level, of kind `binder` for a
-ManaBox `binder` and `other` for any other or unstated `Binder Type`. A line with no location follows
-the import's own `locationId`, so a file with some blank lines is still
-placed. Two lines of one card in different places are two lots, never
+ManaBox `binder` and `other` for any other or unstated `Binder Type`. A line
+with no location follows the import's own `locationId`, so a file with some
+blank lines is still placed. Two lines of one card in different places are two lots, never
 combined; a re-import in `set` mode sets each place to what the file says of
 it, so it is still a no-op. The file's hash is unchanged, so a repeat of the
 file is still recognised.
