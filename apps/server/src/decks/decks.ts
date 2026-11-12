@@ -410,14 +410,12 @@ export async function removeDeckCard(
 
 /**
  * Replaces the whole working list. Unsaved changes are saved as an automatic
- * revision first, so that replacing a list never loses work; `saveUnsaved:
- * false` is for the caller that is itself undoing a change and wants no
- * revision made of what it is undoing.
+ * revision first, so that replacing a list never loses work.
  */
 export async function replaceDeckList(
   scope: ActorScope,
   deckId: string,
-  input: { cards: readonly DeckEntry[]; saveUnsaved: boolean },
+  input: { cards: readonly DeckEntry[] },
 ): Promise<{ deck: DeckView; autoSaved: RevisionSummary | null }> {
   await lockDeck(scope, deckId);
   const places = placesOf(input.cards);
@@ -429,7 +427,7 @@ export async function replaceDeckList(
   const entries = entriesOf(places);
   checkSize(entries);
   await checkEntries(scope, entries);
-  const autoSaved = input.saveUnsaved ? await takeRevision(scope, deckId, { kind: 'auto' }) : null;
+  const autoSaved = await takeRevision(scope, deckId, { kind: 'auto' });
   await replaceEntries(scope, deckId, entries);
   return {
     deck: await getDeck(scope, deckId),

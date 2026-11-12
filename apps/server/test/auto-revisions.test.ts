@@ -86,6 +86,11 @@ describe('automatic revisions', () => {
     });
     expect(listOf(auto)).toEqual(unsaved);
     expect(await alice.api.deck(deck.id)).toMatchObject({ dirty: false, revisionCount: 2 });
+    // Never dated before the revision it was made on top of.
+    const saved = await alice.api.revision(deck.id, 1);
+    expect(Date.parse(auto.revision.createdAt)).toBeGreaterThanOrEqual(
+      Date.parse(saved.revision.createdAt),
+    );
     // The saved revision is as it was.
     expect(listOf(await alice.api.revision(deck.id, 1))).toEqual([
       'main 4 Force of Will (all) 28',
@@ -102,6 +107,38 @@ describe('automatic revisions', () => {
     await leftAlone(alice, deck.id, 90);
     await worker.takeAutoRevisions();
     expect(await numbers(alice.api, deck.id)).toEqual(['r1 auto']);
+  });
+
+  it('dates the revision by the last edit, so the deck as it was since then is found', async () => {
+    const deck = await alice.api.create('Dated');
+    await alice.api.paste(deck.id, '4 Force of Will');
+    await leftAlone(alice, deck.id, 45);
+    const edited = (await alice.api.deck(deck.id)).listChangedAt;
+    await worker.takeAutoRevisions();
+
+    const { revision } = await alice.api.revision(deck.id, 1);
+    expect(revision.kind).toBe('auto');
+    // To the millisecond the list last changed, three quarters of an hour ago.
+    expect(Date.parse(revision.createdAt)).toBe(Math.floor(Date.parse(edited)));
+    const minutesAgo = (Date.now() - Date.parse(revision.createdAt)) / 60_000;
+    expect(minutesAgo).toBeGreaterThan(44);
+    expect(minutesAgo).toBeLessThan(47);
+
+    // Twenty minutes ago the worker had not looked yet, and the list was already this.
+    const at = new Date(Date.now() - 20 * 60_000).toISOString();
+    const then = await alice.api.call<{ revision: { number: number } }>(
+      'GET',
+      `/decks/${deck.id}/revisions/as-of?at=${encodeURIComponent(at)}`,
+    );
+    expect(then.revision.number).toBe(1);
+    // An hour ago it did not exist.
+    const earlier = new Date(Date.now() - 60 * 60_000).toISOString();
+    await alice.api.fails(
+      'GET',
+      `/decks/${deck.id}/revisions/as-of?at=${encodeURIComponent(earlier)}`,
+      undefined,
+      404,
+    );
   });
 
   it('takes none when nothing is unsaved, however long the deck is left', async () => {

@@ -15,8 +15,12 @@ import { catalogId } from './inventory.schemas.js';
 
 /** Request and response shapes the deck routes share. */
 
+/** PostgreSQL does not store a NUL character in text; refused here, not there. */
+const noNul = (value: string) => !value.includes('\u0000');
+const NO_NUL = { error: 'Must not contain a NUL character.' };
+
 export const zoneSchema = z.enum(DECK_ZONES);
-export const deckName = z.string().trim().min(1).max(DECK_NAME_MAX_LENGTH);
+export const deckName = z.string().trim().min(1).max(DECK_NAME_MAX_LENGTH).refine(noNul, NO_NUL);
 export const deckFormat = z
   .string()
   .regex(FORMAT_KEY)
@@ -31,6 +35,7 @@ const optionalText = (max: number) =>
     .string()
     .trim()
     .max(max)
+    .refine(noNul, NO_NUL)
     .nullable()
     .transform((value) => (value === '' ? null : value));
 export const revisionName = optionalText(REVISION_NAME_MAX_LENGTH);

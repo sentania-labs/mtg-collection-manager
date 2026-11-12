@@ -8,7 +8,9 @@ DROP TABLE deck_revision;
 DROP TABLE deck_entry;
 DROP TABLE deck;
 
+DROP FUNCTION deck_revision_entry_check();
 DROP FUNCTION deck_revision_check();
+DROP FUNCTION deck_revision_verify(uuid);
 DROP FUNCTION deck_revision_entry_guard();
 DROP FUNCTION deck_revision_guard();
 DROP FUNCTION deck_revision_hash(uuid);

@@ -104,6 +104,7 @@ describe('decks', () => {
     it('wants a name', async () => {
       await api.fails('POST', '/decks', { name: '   ' }, 400);
       await api.fails('POST', '/decks', { name: 'x'.repeat(101) }, 400);
+      await api.fails('POST', '/decks', { name: 'a\u0000b' }, 400);
       await api.fails('POST', '/decks', {}, 400);
     });
 

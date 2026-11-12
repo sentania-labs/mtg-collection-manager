@@ -161,7 +161,7 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
     lastCheckedAt = new Date();
   };
 
-  const takeAutoRevisions = () =>
+  const sweep = () =>
     sweepAutoRevisions({
       db: appDb,
       // The account directory is the one thing read here as the owning role:
@@ -172,6 +172,15 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
         ),
       log,
     });
+  // One look at a time. A look that outlasts the timer is joined, not
+  // doubled: a second one would only wait on the first one's locks.
+  let sweeping: Promise<SweepResult> | undefined;
+  const takeAutoRevisions = (): Promise<SweepResult> => {
+    sweeping ??= sweep().finally(() => {
+      sweeping = undefined;
+    });
+    return sweeping;
+  };
 
   const guarded = (what: string, fn: () => Promise<unknown>) => () => {
     fn().catch((error: unknown) => {

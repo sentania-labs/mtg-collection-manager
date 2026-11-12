@@ -48,8 +48,9 @@ A revision is taken at three times, and at no other (decision D1):
    for `decks.auto_revision_idle_minutes`, thirty by default (`auto`). An
    evening of edits becomes one point in the history, not forty.
 3. **Unsaved changes are about to be overwritten**, by restoring a revision
-   or by replacing the list with a pasted one (`auto`). The unsaved list
-   becomes a revision first, so neither ever loses work.
+   or by replacing the whole list, pasted or sent (`auto`). The unsaved list
+   becomes a revision first, so neither ever loses work. There is no way to
+   ask for the replacement without it.
 
 A revision is **not** taken when the list is the one the latest revision
 already holds. Saving twice does not make two; `POST …/revisions` answers 409
@@ -57,7 +58,15 @@ already holds. Saving twice does not make two; `POST …/revisions` answers 409
 
 Adding a pasted list to a deck, and discarding changes, take no automatic
 revision: the first overwrites nothing, and the second is the account saying
-it does not want those changes kept.
+it does not want those changes kept. Discard is the one way to drop unsaved
+work, and it says so.
+
+An automatic revision of a list that was left alone is **dated by the list's
+last edit**, not by the minute the worker got to it. The list became what
+the revision holds at that edit, so "the deck as it was" at any moment since
+finds it: edits finished at ten to midnight are that day's deck, although
+the worker takes the revision twenty past. It is never dated before the
+revision under it. Every other revision is dated when it is taken.
 
 ### What a revision records
 
@@ -92,15 +101,19 @@ Four things hold this, and three of them are the database's.
    change to a revision but to its name and note. These hold for the role
    that owns the tables too, and would still hold if a later migration
    granted too much. A test grants too much and checks.
-3. **A check at commit that a revision holds the list it was saved with.**
-   Grants and triggers do not stop a row being *added* to an old revision,
-   and the application role needs `INSERT` to write new ones. So a deferred
-   constraint trigger, on both tables, recomputes the hash and the counts of
-   every revision a transaction made or gave a row to, and refuses the
-   commit if they are not the ones the revision records. Those cannot change
-   (2), so a row slipped into an old revision is refused. So is a revision
-   written with a hash that is not the hash of its list, or with only part of
-   its list.
+3. **A check that a revision holds the list it was saved with.** Grants and
+   triggers do not stop a row being *added* to an old revision, and the
+   application role needs `INSERT` to write new ones. A revision records the
+   hash and the counts of its list, and those cannot change (2). So the
+   database recomputes them and refuses a mismatch at two moments: when a
+   statement has given a revision rows, once for each revision it touched;
+   and when a transaction that made a revision commits. The first refuses a
+   row slipped into an old revision, and a revision given only part of its
+   list. The second refuses a revision written and never given its list. A
+   revision's list is therefore written in one statement, after the
+   revision. Each revision is checked once per statement, not once per row:
+   the first version of this checked per row, and a save of a thousand-row
+   deck took thirty seconds.
 4. **The application.** There is no code that changes a revision's list.
    Restore copies the old list into the working list and takes a new
    revision; `PATCH …/revisions/{number}` accepts a name and a note and has
@@ -116,9 +129,9 @@ carried through the application on their way.
 
 Revision times are stored to the millisecond, so the time the API reports is
 exactly the time stored and asking for the deck as of a revision's own time
-finds it. They are the moment the revision was taken, not the start of its
-transaction: an automatic revision and the restore that follows it are made
-in one transaction and are still in order.
+finds it. A revision taken on request is dated at the moment it is taken,
+not at the start of its transaction: an automatic revision and the restore
+that follows it are made in one transaction and are still in order.
 
 ### Restore
 
@@ -209,9 +222,19 @@ catalog lists, so a format Scryfall adds works without a release.
 ### Text in and out
 
 The plain list most tools read and write: `4 Force of Will (ALL) 28`, the
-sideboard under a `Sideboard` heading or after the first blank line, `SB:`
-lines, Arena's `About` and `Deck` headings. A line with no quantity is one
-copy. A maybeboard is left out.
+sideboard under a `Sideboard` heading, `SB:` lines, Arena's `About` and
+`Deck` headings. A line with no quantity is one copy. A maybeboard is left
+out.
+
+A blank line starts the sideboard only in a list that has no heading and no
+`SB:` line, and exactly one blank-line break between its cards: main deck,
+blank line, sideboard, as MTGO writes it. The mockup's rule was "a blank
+line or the word Sideboard starts the sideboard". That puts main-deck cards
+in the sideboard for any list grouped by type with blank lines between the
+groups, which is how most sites show a list, so it is narrowed: a list with
+headings says where its sideboard is, and a list of several groups with no
+heading is all main deck, because guessing which group is the sideboard
+would misplace cards without a word.
 
 Names are matched the way collection imports match them: ignoring case,
 accents and punctuation, and by the front face alone for a two-faced card.
@@ -302,7 +325,7 @@ Checked against the approved mockup, control by control.
 | Discard changes | `POST …/discard` |
 | Paste a list: add, or replace the whole list; "Not recognized: …" | `POST …/import`; `unrecognised` |
 | Export | `GET …/export` |
-| Undo of a removal, a paste or a discard | `PATCH …/cards/{oracleId}`, or `PUT …/cards` with `saveUnsaved: false` |
+| Undo of a removal, a paste or a discard | `PATCH …/cards/{oracleId}`, or `PUT …/cards` with the list as it was. Undoing a paste that way keeps the pasted list as an automatic revision |
 | History: each revision, its counts, "auto", "current", what it changed | `GET …/revisions`: `kind`, `matchesCurrent`, `changes` |
 | The "Current deck, unsaved changes" row | `current` in the same response |
 | Name or rename a revision | `PATCH …/revisions/{number}` |
@@ -324,12 +347,16 @@ setting of the browser. Loading, saving and failure states are the screen's.
   the whole deck comes back in the answer. That is about twenty small
   queries an edit. It keeps one definition of what a deck looks like and is
   cheap at this size; see "Measured".
-- A new revision is checked against its list once per row when its
-  transaction commits, which is paid on every save and every restore.
+- A revision's list has to be written in one statement. Nothing else
+  writes one, and the copy that makes a revision is one statement anyway.
 - Revisions accumulate and are never removed. One is about forty rows.
-- Because a revision's time is the moment it was taken, an automatic
-  revision is dated up to half an hour, plus a minute, after the edit that
-  made it. "As it was on a date" is not affected at the scale of days.
+- An automatic revision of an idle list appears in the history up to the
+  idle time and a minute after its last edit, dated at that edit. Until it
+  appears, the deck as it was "as of" a moment in that window is still the
+  revision before.
+- A whole-list replacement that undoes a paste leaves the pasted list behind
+  as an automatic revision. That is clutter, and it is the price of there
+  being no request that overwrites unsaved work silently.
 - A deck's format is not part of a revision. A revision page checks the old
   list against the format the deck has now.
 - The worker runs one small query per account per minute.
@@ -341,26 +368,30 @@ machine, the server under a 4 GB memory limit, against the sample catalog,
 on a 75-card deck (sixty and fifteen, in nineteen rows) whose history grew
 from five revisions to nineteen during the run. Each figure is the range
 over four to twenty requests after the first. The host was busy (load
-average 3), so these are a ceiling.
+average 3), so these are a ceiling, and the spread is the host's.
 
 | | |
 |---|---|
 | List decks | 5 to 13 ms |
-| Open the deck (`GET /decks/{id}`) | 12 to 35 ms |
-| One edit, with the deck in the answer | 20 to 43 ms |
+| Open the deck (`GET /decks/{id}`) | 10 to 35 ms |
+| One edit, with the deck in the answer | 18 to 60 ms |
 | Find a card to add | 10 to 16 ms |
-| Paste the 75-card list, replacing the list | 26 to 55 ms |
-| Save a revision | 50 to 56 ms |
-| History | 12 to 24 ms |
+| Paste the 75-card list, replacing the list | 23 to 73 ms |
+| Save a revision | 24 to 75 ms |
+| History | 11 to 27 ms |
 | One revision's page | 11 to 16 ms |
-| Compare two revisions, or a revision and the current list | 12 to 22 ms |
-| Restore, with unsaved changes (two revisions made) | 85 to 91 ms |
+| Compare two revisions, or a revision and the current list | 11 to 22 ms |
+| Restore, with unsaved changes (two revisions made) | 38 to 45 ms |
 | Export | 8 to 14 ms |
 
-Of the time a save takes, the commit-time check that the new revision holds
-its list is 8 to 9 ms for those nineteen rows, timed on its own in `psql`.
-It runs once for the revision and once for each of its rows. Most of the
-rest is reading the deck back for the answer.
+Larger decks, one request each, with cards copied into the catalog to make
+the rows:
+
+| Rows in the list | Replace the list | Save a revision | Restore, with unsaved changes | Open |
+|---|---|---|---|---|
+| 100 | 43 ms | 43 ms | 54 ms | 14 ms |
+| 500 | 82 ms | 117 ms | 167 ms | 33 ms |
+| 1,000 (the most a deck holds) | 127 ms | 204 ms | 302 ms | 38 ms |
 
 The worker, as a separate process with the idle time set to one minute, took
 an automatic revision of an edit 116 seconds after it was made: the minute,
@@ -411,14 +442,15 @@ hundreds of revisions.
 - `apps/server/test/revisions.invariants.test.ts`: raw SQL as the application
   role, the way a mistake in application code would write it. A list row
   changed, deleted or added later; a revision's hash, counts, number, kind or
-  time changed; a revision deleted; a revision written with the wrong hash or
-  part of its list: each is refused by the database. Then the same with the
+  time changed; a revision deleted; a revision written with the wrong hash,
+  part of its list or none of it: each is refused by the database. Then the same with the
   grants deliberately widened. Also: saves, edits and restores arriving
   together leave numbers with no gap and no repeat.
 - `apps/server/test/auto-revisions.test.ts`: the idle rule, run by the worker
   as a separate process. Not while a list is being edited; once it has been
-  left alone; once, not every minute; not when nothing is unsaved; one for
-  twenty edits; for every account, each one's own.
+  left alone; once, not every minute; dated by the last edit; not when
+  nothing is unsaved; one for twenty edits; for every account, each one's
+  own.
 - `apps/server/test/ownership.test.ts`: the row-level security harness probes
   all four tables, and every deck and revision function is called as another
   account and as an administrator.

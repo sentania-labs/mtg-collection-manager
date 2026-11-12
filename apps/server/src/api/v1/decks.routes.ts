@@ -329,7 +329,7 @@ export const deckRoutes =
           tags: ['decks'],
           summary: 'Replace a deck’s whole list',
           description:
-            'The list becomes exactly these cards. Unsaved changes are saved as an automatic revision first, so replacing a list never loses work. `saveUnsaved: false` skips that; it is for undoing a change just made, where a revision of what is being undone would only be clutter.',
+            'The list becomes exactly these cards. Unsaved changes are saved as an automatic revision first (`autoSaved`), so replacing a list never loses work.',
           params: idParams,
           body: z.object({
             cards: z
@@ -342,7 +342,6 @@ export const deckRoutes =
                 }),
               )
               .max(MAX_DECK_ENTRIES),
-            saveUnsaved: z.boolean().default(true),
           }),
           response: {
             200: z.object({ deck: deckSchema, autoSaved: revisionSchema.nullable() }),
@@ -425,7 +424,7 @@ export const deckRoutes =
           tags: ['decks'],
           summary: 'Read a pasted list into a deck',
           description:
-            'One card per line: `4 Brainstorm`, `4 Force of Will (ALL) 28`. The sideboard starts at a line that says `Sideboard`, or at the first blank line; `SB: 2 Null Rod` is a sideboard line anywhere. `add` adds the cards to the list. `replace` makes the list exactly what was pasted, after saving any unsaved changes as an automatic revision. Lines that name no known card are reported in `unrecognised` and the rest are applied; when no line names a card the answer is 400 `no_cards`. A printing is used only when the line names exactly one printing of its card.',
+            'One card per line: `4 Brainstorm`, `4 Force of Will (ALL) 28`. The sideboard starts at a line that says `Sideboard`; in a list with no headings, at the blank line between its two groups of cards. `SB: 2 Null Rod` is a sideboard line anywhere. `add` adds the cards to the list. `replace` makes the list exactly what was pasted, after saving any unsaved changes as an automatic revision. Lines that name no known card are reported in `unrecognised` and the rest are applied; when no line names a card the answer is 400 `no_cards`. A printing is used only when the line names exactly one printing of its card.',
           params: idParams,
           body: z.object({
             text: z.string().max(MAX_LIST_TEXT),

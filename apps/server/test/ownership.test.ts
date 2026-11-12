@@ -693,7 +693,7 @@ describe('ownership enforcement', () => {
           addDeckCard(s, deck, { oracleId: nullRodCard, zone: 'main', quantity: 1 }),
         (s: ActorScope) => setDeckCard(s, deck, forceOfWillCard, { main: 0 }),
         (s: ActorScope) => removeDeckCard(s, deck, forceOfWillCard),
-        (s: ActorScope) => replaceDeckList(s, deck, { cards: [], saveUnsaved: true }),
+        (s: ActorScope) => replaceDeckList(s, deck, { cards: [] }),
         (s: ActorScope) => discardDeckChanges(s, deck),
         (s: ActorScope) => importDeckText(s, deck, { text: '4 Null Rod', mode: 'replace' }),
         (s: ActorScope) => saveRevision(s, deck, { name: 'Forged' }),

@@ -128,8 +128,9 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
   import reads back the same.
 - **Revisions.** An immutable snapshot of the whole list: saved on request,
   with a name if wanted; taken automatically when unsaved changes have been
-  left alone for half an hour; and taken automatically before a restore or a
-  replace would overwrite unsaved changes. Never one per edit.
+  left alone for half an hour, dated by the last edit; and taken
+  automatically before a restore or a replace would overwrite unsaved
+  changes. Never one per edit.
 - **Immutable, and the database says so.** Nothing about a revision can
   change but its name and its note, whatever the application does. A row
   cannot be changed, removed, or slipped into an old revision.
@@ -246,8 +247,13 @@ long a deck is left alone before its unsaved changes become a revision.
   nothing purges one.
 - **A revision does not record the deck's format.** An old list is checked
   against the format the deck has now.
-- **An automatic revision is dated when it is taken**, up to the idle time
-  and a minute after the last edit.
+- **An automatic revision appears up to the idle time and a minute after
+  the last edit.** It is dated at that edit, so the history is right once it
+  is there.
+- **A pasted list's sideboard needs a heading**, or to be the second of
+  exactly two groups. A list of several groups with no `Sideboard` heading
+  is read as all main deck. The mockup's rule, "a blank line starts the
+  sideboard", misplaced cards in lists grouped by type.
 - **Printings Scryfall merges.** A deck keeps pointing at a withdrawn
   printing and says so, as a lot does.
 - **Timings are against the 27-card sample**, not the full catalog. They are

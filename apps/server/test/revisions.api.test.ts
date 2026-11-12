@@ -248,10 +248,13 @@ describe('deck revisions', () => {
       expect(empty.changes?.changes).toMatchObject([{ name: 'Black Lotus', kind: 'removed' }]);
     });
 
-    it('refuses a name or a note that is too long', async () => {
+    it('refuses a name or a note that is too long, or that the database could not hold', async () => {
       await api.add(deckId, { oracleId: card('Black Lotus') });
       await api.fails('POST', `/decks/${deckId}/revisions`, { name: 'x'.repeat(101) }, 400);
       await api.fails('POST', `/decks/${deckId}/revisions`, { note: 'x'.repeat(2001) }, 400);
+      await api.fails('POST', `/decks/${deckId}/revisions`, { name: 'a\u0000b' }, 400);
+      await api.fails('POST', `/decks/${deckId}/revisions`, { note: 'a\u0000b' }, 400);
+      await api.fails('PATCH', `/decks/${deckId}/revisions/1`, { name: 'a\u0000b' }, 400);
       expect((await api.deck(deckId)).revisionCount).toBe(2);
       await api.remove(deckId, card('Black Lotus'));
     });
@@ -732,9 +735,9 @@ describe('deck revisions', () => {
         await api.remove(deckId, card('Dandân'));
         await api.paste(deckId, '4 Stony Silence\n\n4 Null Rod');
         await api.call('PATCH', `/decks/${deckId}`, { name: 'Renamed', format: 'vintage' });
+        await api.call('POST', `/decks/${deckId}/discard`);
         await api.call('PUT', `/decks/${deckId}/cards`, {
           cards: [{ oracleId: card('Dandân'), quantity: 60 }],
-          saveUnsaved: false,
         });
         await api.call('POST', `/decks/${deckId}/discard`);
         await api.call('DELETE', `/decks/${deckId}`, undefined, 204);
@@ -879,33 +882,35 @@ describe('deck revisions', () => {
       expect((await api.deck(deck.id)).revisionCount).toBe(1);
     });
 
-    it('does the same when the whole list is replaced, unless told the change is an undo', async () => {
+    it('does the same when the whole list is replaced, and there is no way to ask it not to', async () => {
       const deck = await api.create('Replaced whole');
       await api.paste(deck.id, '4 Force of Will');
       await api.save(deck.id);
       await api.add(deck.id, { oracleId: card('Dandân') });
-      const cards = [{ oracleId: card('Null Rod'), quantity: 2 }];
+      type Replaced = { deck: Deck; autoSaved: { number: number; kind: string } | null };
 
-      const kept = await api.call<{
-        deck: Deck;
-        autoSaved: { number: number; kind: string } | null;
-      }>('PUT', `/decks/${deck.id}/cards`, { cards });
+      const kept = await api.call<Replaced>('PUT', `/decks/${deck.id}/cards`, {
+        cards: [{ oracleId: card('Null Rod'), quantity: 2 }],
+      });
       expect(kept.autoSaved).toMatchObject({ number: 2, kind: 'auto' });
       expect(listOf(await api.revision(deck.id, 2))).toEqual([
         'main 1 Dandân',
         'main 4 Force of Will',
       ]);
 
-      const undo = await api.call<{ deck: Deck; autoSaved: unknown }>(
-        'PUT',
-        `/decks/${deck.id}/cards`,
-        {
-          cards: [{ oracleId: card('Force of Will'), quantity: 4 }],
-          saveUnsaved: false,
-        },
-      );
-      expect(undo.autoSaved).toBeNull();
-      expect(undo.deck.revisionCount).toBe(2);
+      // The new list is unsaved work too. A field that claims otherwise is not a field.
+      const again = await api.call<Replaced>('PUT', `/decks/${deck.id}/cards`, {
+        cards: [{ oracleId: card('Stony Silence'), quantity: 1 }],
+        saveUnsaved: false,
+      });
+      expect(again.autoSaved).toMatchObject({ number: 3, kind: 'auto' });
+      expect(listOf(await api.revision(deck.id, 3))).toEqual(['main 2 Null Rod']);
+
+      // Nothing unsaved, nothing to keep.
+      await api.save(deck.id);
+      const clean = await api.call<Replaced>('PUT', `/decks/${deck.id}/cards`, { cards: [] });
+      expect(clean.autoSaved).toBeNull();
+      expect(clean.deck.revisionCount).toBe(4);
     });
   });
 

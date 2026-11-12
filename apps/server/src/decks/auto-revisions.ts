@@ -12,7 +12,8 @@ import { EMPTY_LIST_HASH, lockDeck, takeRevision } from './store.js';
  * been left alone for a while (half an hour unless an administrator says
  * otherwise), a revision is taken of it, so that an evening's work becomes a
  * point in the deck's history without anyone pressing Save, and never one
- * revision per edit.
+ * revision per edit. The revision is dated by the last edit, not by when the
+ * worker got to it: that is when the list became what the revision holds.
  *
  * The worker runs this once a minute. It does the work as each account in
  * turn, through the same transaction helper and the same functions a request
@@ -45,7 +46,7 @@ export async function takeDueRevisions(scope: ActorScope, idleMinutes: number): 
       SELECT 1 FROM deck d
        WHERE d.owner_id = ${scope.actor.userId} AND d.id = ${id} AND ${idle}`.execute(scope.trx);
     if (still.rows.length === 0) continue;
-    if (await takeRevision(scope, id, { kind: 'auto' })) taken += 1;
+    if (await takeRevision(scope, id, { kind: 'auto', datedByLastEdit: true })) taken += 1;
   }
   return taken;
 }

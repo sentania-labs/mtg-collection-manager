@@ -19,13 +19,53 @@ describe('parseDeckList', () => {
     expect(parsed.ignored).toBe(0);
   });
 
-  it('starts the sideboard at the first blank line when there is no heading', () => {
-    const parsed = parseDeckList('4 Force of Will\n\n2 Null Rod\n\n1 Stony Silence');
+  it('starts the sideboard at the blank line of a list with no headings and two groups', () => {
+    const parsed = parseDeckList('4 Force of Will\n4 Dandân\n\n\n2 Null Rod\n1 Stony Silence\n');
     expect(brief(parsed.lines)).toEqual([
       'main 4 Force of Will',
+      'main 4 Dandân',
       'side 2 Null Rod',
       'side 1 Stony Silence',
     ]);
+  });
+
+  it('takes blank lines as breaks between groups in a list that has a Sideboard heading', () => {
+    const grouped = parseDeckList(
+      '4 Dandân\n\n4 Force of Will\n\n4 Fire // Ice\n\nSideboard\n2 Null Rod\n\n1 Stony Silence',
+    );
+    expect(brief(grouped.lines)).toEqual([
+      'main 4 Dandân',
+      'main 4 Force of Will',
+      'main 4 Fire // Ice',
+      'side 2 Null Rod',
+      'side 1 Stony Silence',
+    ]);
+    const commented = parseDeckList(
+      '// Creatures\n4 Dandân\n\n// Spells\n4 Force of Will\n\nSideboard\n2 Null Rod',
+    );
+    expect(brief(commented.lines)).toEqual([
+      'main 4 Dandân',
+      'main 4 Force of Will',
+      'side 2 Null Rod',
+    ]);
+  });
+
+  it('takes blank lines as breaks between groups when sideboard lines are marked SB:', () => {
+    const parsed = parseDeckList('4 Dandân\n\n4 Force of Will\n\nSB: 2 Null Rod');
+    expect(brief(parsed.lines)).toEqual([
+      'main 4 Dandân',
+      'main 4 Force of Will',
+      'side 2 Null Rod',
+    ]);
+  });
+
+  it('does not guess a sideboard in a list of several groups with no heading', () => {
+    const parsed = parseDeckList('4 Dandân\n\n4 Force of Will\n\n4 Fire // Ice');
+    expect(parsed.lines.map((line) => line.zone)).toEqual(['main', 'main', 'main']);
+    const commented = parseDeckList(
+      '// Creatures\n4 Dandân\n\n// Spells\n4 Force of Will\n\n// Lands\n4 Fire // Ice',
+    );
+    expect(commented.lines.map((line) => line.zone)).toEqual(['main', 'main', 'main']);
   });
 
   it('does not start the sideboard at a blank line before any main-deck card', () => {
@@ -79,6 +119,20 @@ describe('parseDeckList', () => {
       'main 4 Dandân',
       'side 1 Séance',
     ]);
+  });
+
+  it('ends a companion or commander section at the next blank line', () => {
+    const companion = parseDeckList('Companion\n1 Séance\n\n4 Dandân\n4 Force of Will');
+    expect(brief(companion.lines)).toEqual([
+      'side 1 Séance',
+      'main 4 Dandân',
+      'main 4 Force of Will',
+    ]);
+    // A blank line straight after the heading does not end it.
+    const spaced = parseDeckList(
+      'Companion\n\n1 Séance\n\nDeck\n4 Dandân\n\nSideboard\n2 Null Rod',
+    );
+    expect(brief(spaced.lines)).toEqual(['side 1 Séance', 'main 4 Dandân', 'side 2 Null Rod']);
   });
 
   it('leaves out a maybeboard, and says how many lines that was', () => {

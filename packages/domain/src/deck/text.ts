@@ -73,100 +73,156 @@ const SECTIONS: Readonly<Record<string, Section>> = {
   about: 'ignore',
 };
 
+/** Sections that hold a card or two and end at the next blank line. */
+const SHORT_SECTIONS: ReadonlySet<string> = new Set(['commander', 'companion']);
+
 /**
  * The section a line starts, if it is a heading: "Sideboard", "SIDEBOARD:",
  * "// Sideboard", "Sideboard (15)".
  */
-function sectionOf(line: string): Section | undefined {
+function sectionOf(line: string): { section: Section; short: boolean } | undefined {
   const key = line
     .replace(/^(\/\/|#)\s*/, '')
     .replace(/\s*\(\d+\)$/, '')
     .replace(/\s*:$/, '')
     .toLowerCase();
-  return Object.hasOwn(SECTIONS, key) ? SECTIONS[key] : undefined;
+  const section = Object.hasOwn(SECTIONS, key) ? SECTIONS[key] : undefined;
+  return section === undefined ? undefined : { section, short: SHORT_SECTIONS.has(key) };
 }
 
 /** A line longer than this is not a card line. */
 const LINE_MAX = 400;
 
+type Line =
+  | { kind: 'blank' }
+  | { kind: 'heading'; section: Section; short: boolean }
+  | { kind: 'comment' }
+  | { kind: 'card'; lineNo: number; text: string; tooLong: boolean };
+
+function classify(raw: string, lineNo: number): Line {
+  const whole = raw.trim();
+  if (whole === '') return { kind: 'blank' };
+  const tooLong = whole.length > LINE_MAX;
+  // A line too long to be a card is not matched against anything. On what
+  // is left, every run of white space becomes one space.
+  const text = tooLong ? whole.slice(0, LINE_MAX) : whole.replace(/\s+/g, ' ');
+  if (!tooLong) {
+    const heading = sectionOf(text);
+    if (heading !== undefined) return { kind: 'heading', ...heading };
+    if (/^(\/\/|#)/.test(text)) return { kind: 'comment' };
+  }
+  return { kind: 'card', lineNo, text, tooLong };
+}
+
+/**
+ * Whether a blank line is where the sideboard starts. Only in a list that
+ * says nothing else about its sections (no heading, no "SB:" line) and has
+ * exactly one blank-line break between its cards: main deck, a blank line,
+ * sideboard, which is how MTGO writes a list. A list with headings says
+ * where its sideboard is, and its blank lines only separate groups. A list
+ * with no heading and several breaks is groups of the main deck: guessing
+ * which of them is the sideboard would put cards in the wrong place without
+ * a word.
+ */
+function blankStartsSideboard(lines: readonly Line[]): boolean {
+  let breaks = 0;
+  let cardSeen = false;
+  let blankSinceCard = false;
+  for (const line of lines) {
+    if (line.kind === 'heading') return false;
+    if (line.kind === 'blank') {
+      blankSinceCard = cardSeen;
+    } else if (line.kind === 'card') {
+      if (/^sb:/i.test(line.text)) return false;
+      if (blankSinceCard) breaks += 1;
+      blankSinceCard = false;
+      cardSeen = true;
+    }
+  }
+  return breaks === 1;
+}
+
 /**
  * Reads a deck list. The main deck comes first. The sideboard starts at a
- * "Sideboard" heading, or at the first blank line after main-deck cards when
- * there is no heading; a line that begins "SB:" is a sideboard line wherever
- * it is. A line with no quantity is one copy.
+ * "Sideboard" heading; in a list with no headings, at the blank line between
+ * its two groups of cards (see `blankStartsSideboard`). A line that begins
+ * "SB:" is a sideboard line wherever it is. A commander goes in the main
+ * deck and a companion in the sideboard, each until the next blank line. A
+ * line with no quantity is one copy.
  */
 export function parseDeckList(input: string): ParsedDeckList {
   const lines: DeckListLine[] = [];
   const problems: DeckListProblem[] = [];
   let ignored = 0;
   let section: Section = 'main';
-  let mainSeen = false;
-  let sideAfterBlank = false;
+  // Set while in a section that ends at the next blank line after its cards.
+  let endsAtBlank = false;
+  let cardsInSection = 0;
 
-  input
+  const classified = input
     .replace(/^\uFEFF/, '')
     .split(/\r\n|\n|\r/)
-    .forEach((raw, position) => {
-      const lineNo = position + 1;
-      const whole = raw.trim();
-      if (whole === '') {
-        if (section === 'main' && mainSeen) sideAfterBlank = true;
-        return;
-      }
-      const tooLong = whole.length > LINE_MAX;
-      const text = tooLong ? whole.slice(0, LINE_MAX) : whole.replace(/\s+/g, ' ');
-      if (!tooLong) {
-        const heading = sectionOf(text);
-        if (heading !== undefined) {
-          section = heading;
-          sideAfterBlank = false;
-          return;
-        }
-        if (/^(\/\/|#)/.test(text)) return;
-      }
-      if (sideAfterBlank) {
-        section = 'side';
-        sideAfterBlank = false;
-      }
-      if (section === 'ignore') {
-        ignored += 1;
-        return;
-      }
+    .map((raw, position) => classify(raw, position + 1));
+  const sideAtBlank = blankStartsSideboard(classified);
 
-      const zone: DeckZone = /^sb:/i.test(text) ? 'side' : section;
-      // A line with no quantity is read as one copy.
-      const withQuantity = /^(?:sb:\s*)?\d/i.test(text)
-        ? text
-        : `1 ${text.replace(/^sb:\s*/i, '')}`;
-      const parsed = tooLong ? undefined : readTextLine(withQuantity, lineNo);
-      if (!parsed || parsed.unreadable) {
-        problems.push({ lineNo, text, message: 'Could not read this line' });
-        return;
+  for (const line of classified) {
+    if (line.kind === 'comment') continue;
+    if (line.kind === 'blank') {
+      if (cardsInSection === 0) continue;
+      if (endsAtBlank) {
+        section = 'main';
+        endsAtBlank = false;
+        cardsInSection = 0;
+      } else if (sideAtBlank && section === 'main') {
+        section = 'side';
+        cardsInSection = 0;
       }
-      const quantity = /^\d{1,6}$/.test(parsed.quantity) ? Number(parsed.quantity) : Number.NaN;
-      if (!(quantity >= 1) || quantity > MAX_DECK_ENTRY_QUANTITY) {
-        problems.push({
-          lineNo,
-          text,
-          message: `Quantity “${parsed.quantity}” is not a whole number from 1 to ${MAX_DECK_ENTRY_QUANTITY}`,
-        });
-        return;
-      }
-      if (zone === 'main') mainSeen = true;
-      lines.push({
+      continue;
+    }
+    if (line.kind === 'heading') {
+      section = line.section;
+      endsAtBlank = line.short;
+      cardsInSection = 0;
+      continue;
+    }
+
+    const { lineNo, text, tooLong } = line;
+    cardsInSection += 1;
+    if (section === 'ignore') {
+      ignored += 1;
+      continue;
+    }
+    const zone: DeckZone = /^sb:/i.test(text) ? 'side' : section;
+    // A line with no quantity is read as one copy.
+    const withQuantity = /^(?:sb:\s*)?\d/i.test(text) ? text : `1 ${text.replace(/^sb:\s*/i, '')}`;
+    const parsed = tooLong ? undefined : readTextLine(withQuantity, lineNo);
+    if (!parsed || parsed.unreadable) {
+      problems.push({ lineNo, text, message: 'Could not read this line' });
+      continue;
+    }
+    const quantity = /^\d{1,6}$/.test(parsed.quantity) ? Number(parsed.quantity) : Number.NaN;
+    if (!(quantity >= 1) || quantity > MAX_DECK_ENTRY_QUANTITY) {
+      problems.push({
         lineNo,
         text,
-        zone,
-        quantity,
-        name: parsed.name,
-        setCode: parsed.setCode,
-        collectorNumber: parsed.collectorNumber,
-        wholeName:
-          parsed.setCode === ''
-            ? null
-            : `${parsed.name} (${parsed.setCode})${parsed.collectorNumber === '' ? '' : ` ${parsed.collectorNumber}`}`,
+        message: `Quantity “${parsed.quantity}” is not a whole number from 1 to ${MAX_DECK_ENTRY_QUANTITY}`,
       });
+      continue;
+    }
+    lines.push({
+      lineNo,
+      text,
+      zone,
+      quantity,
+      name: parsed.name,
+      setCode: parsed.setCode,
+      collectorNumber: parsed.collectorNumber,
+      wholeName:
+        parsed.setCode === ''
+          ? null
+          : `${parsed.name} (${parsed.setCode})${parsed.collectorNumber === '' ? '' : ` ${parsed.collectorNumber}`}`,
     });
+  }
 
   return { lines, problems, ignored };
 }

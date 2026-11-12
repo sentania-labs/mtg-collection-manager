@@ -279,23 +279,30 @@ $$;
 CREATE TRIGGER deck_revision_entry_guard BEFORE UPDATE OR DELETE ON deck_revision_entry
   FOR EACH ROW EXECUTE FUNCTION deck_revision_entry_guard();
 
--- 3. No row is added to a revision's list after the fact. Checked when a
---    transaction commits: every revision it made, and every revision it gave
---    a row to, must hold exactly the list its hash and its counts say. The
---    hash and the counts cannot change (guard 1), so a row slipped into an
---    old revision is refused here. So is a revision written with a hash that
---    is not the hash of its list.
+-- 3. No row is added to a revision's list after the fact, and a revision is
+--    never written with anything but its whole list. A revision records the
+--    hash and the counts of its list, and those cannot change (guard 1). So:
 --
---    Deferred, so that a revision and its rows can be written in either
---    order. It runs as the role that made the change, under its row-level
+--    - Rows given to a revision must leave it holding exactly the list its
+--      hash and counts say. Checked when the statement that wrote them ends,
+--      once for each revision it touched: a revision's list is written in one
+--      statement, and a row slipped into an old revision is refused there.
+--    - A revision must hold that list when its transaction commits. Checked
+--      once for the revision, deferred, so that the revision is written
+--      before its rows. This is what refuses a revision written with no rows,
+--      or never given them.
+--
+--    Each revision is checked once per statement, not once per row, so the
+--    cost of saving grows with the size of the list and no faster.
+--
+--    The checks run as the role that made the change, under its row-level
 --    security; a revision that role cannot see is refused, never waved
 --    through.
-CREATE FUNCTION deck_revision_check() RETURNS trigger
+CREATE FUNCTION deck_revision_verify(p_revision_id uuid) RETURNS void
 LANGUAGE plpgsql
 SET search_path = ''
 AS $$
 DECLARE
-  v_id       uuid;
   v_hash     text;
   v_main     integer;
   v_side     integer;
@@ -303,30 +310,46 @@ DECLARE
   v_now_main bigint;
   v_now_side bigint;
 BEGIN
-  IF TG_TABLE_NAME = 'deck_revision' THEN
-    v_id := (pg_catalog.to_jsonb(NEW) ->> 'id')::pg_catalog.uuid;
-  ELSE
-    v_id := (pg_catalog.to_jsonb(NEW) ->> 'revision_id')::pg_catalog.uuid;
-  END IF;
-
   SELECT r.content_hash, r.main_count, r.side_count INTO v_hash, v_main, v_side
-    FROM public.deck_revision r WHERE r.id = v_id;
+    FROM public.deck_revision r WHERE r.id = p_revision_id;
   IF NOT FOUND THEN
-    RAISE EXCEPTION 'revision % cannot be checked by the session that changed it', v_id
+    RAISE EXCEPTION 'revision % cannot be checked by the session that changed it', p_revision_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'deck_revision_visible';
   END IF;
 
-  SELECT public.deck_revision_hash(v_id),
+  SELECT public.deck_revision_hash(p_revision_id),
          coalesce(sum(e.quantity) FILTER (WHERE e.zone = 'main'), 0),
          coalesce(sum(e.quantity) FILTER (WHERE e.zone = 'side'), 0)
     INTO v_now_hash, v_now_main, v_now_side
-    FROM public.deck_revision_entry e WHERE e.revision_id = v_id;
+    FROM public.deck_revision_entry e WHERE e.revision_id = p_revision_id;
 
   IF v_now_hash <> v_hash OR v_now_main <> v_main OR v_now_side <> v_side THEN
-    RAISE EXCEPTION 'revision % does not hold the list it was saved with', v_id
+    RAISE EXCEPTION 'revision % does not hold the list it was saved with', p_revision_id
       USING ERRCODE = 'check_violation', CONSTRAINT = 'deck_revision_content';
   END IF;
+END
+$$;
 
+CREATE FUNCTION deck_revision_check() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+BEGIN
+  PERFORM public.deck_revision_verify(NEW.id);
+  RETURN NULL;
+END
+$$;
+
+CREATE FUNCTION deck_revision_entry_check() RETURNS trigger
+LANGUAGE plpgsql
+SET search_path = ''
+AS $$
+DECLARE
+  v_id uuid;
+BEGIN
+  FOR v_id IN SELECT DISTINCT n.revision_id FROM new_rows n LOOP
+    PERFORM public.deck_revision_verify(v_id);
+  END LOOP;
   RETURN NULL;
 END
 $$;
@@ -336,7 +359,7 @@ CREATE CONSTRAINT TRIGGER deck_revision_check
   DEFERRABLE INITIALLY DEFERRED
   FOR EACH ROW EXECUTE FUNCTION deck_revision_check();
 
-CREATE CONSTRAINT TRIGGER deck_revision_entry_check
+CREATE TRIGGER deck_revision_entry_check
   AFTER INSERT ON deck_revision_entry
-  DEFERRABLE INITIALLY DEFERRED
-  FOR EACH ROW EXECUTE FUNCTION deck_revision_check();
+  REFERENCING NEW TABLE AS new_rows
+  FOR EACH STATEMENT EXECUTE FUNCTION deck_revision_entry_check();

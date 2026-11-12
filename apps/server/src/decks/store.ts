@@ -384,9 +384,11 @@ export async function copyRevisionToList(
  * revision already holds: a revision is a point in the deck's history where
  * something changed, and saving twice does not make two of them.
  *
- * The copy is made by the database, row for row, in the statements below.
- * The hash and the counts are worked out by the database from the same rows,
- * and checked again when the transaction commits.
+ * The copy is made by the database, row for row, in the statements below:
+ * the revision first, then its whole list in one statement. The hash and
+ * the counts are worked out by the database from the same rows, and the
+ * database checks the revision against them when the list is written and
+ * again when the transaction commits.
  */
 export async function takeRevision(
   scope: ActorScope,
@@ -396,6 +398,14 @@ export async function takeRevision(
     name?: string | null | undefined;
     note?: string | null | undefined;
     restoredFromId?: string | undefined;
+    /**
+     * Date the revision by when the list last changed, not by now. For a
+     * revision taken of a list that has been left alone: the list has been
+     * what the revision holds since its last edit, and "the deck as it was"
+     * at any moment since should find it. Never earlier than the revision
+     * before it.
+     */
+    datedByLastEdit?: boolean | undefined;
   },
 ): Promise<RevisionState | undefined> {
   const owner = scope.actor.userId;
@@ -406,15 +416,24 @@ export async function takeRevision(
   const inserted = await sql<{ id: string }>`
     INSERT INTO deck_revision
            (owner_id, deck_id, number, parent_id, kind, name, note, restored_from_id,
-            content_hash, main_count, side_count)
-    SELECT ${owner}::uuid, ${deckId}::uuid, ${number}::int, ${deck.head?.id ?? null}::uuid,
+            content_hash, main_count, side_count, created_at)
+    SELECT d.owner_id, d.id, ${number}::int, ${deck.head?.id ?? null}::uuid,
            ${input.kind}::text, ${input.name ?? null}::text, ${input.note ?? null}::text,
            ${input.restoredFromId ?? null}::uuid,
-           deck_list_hash(${deckId}::uuid),
-           coalesce(sum(e.quantity) FILTER (WHERE e.zone = 'main'), 0),
-           coalesce(sum(e.quantity) FILTER (WHERE e.zone = 'side'), 0)
-      FROM deck_entry e
-     WHERE e.owner_id = ${owner} AND e.deck_id = ${deckId}
+           deck_list_hash(d.id),
+           (SELECT coalesce(sum(e.quantity) FILTER (WHERE e.zone = 'main'), 0)
+              FROM deck_entry e WHERE e.owner_id = d.owner_id AND e.deck_id = d.id),
+           (SELECT coalesce(sum(e.quantity) FILTER (WHERE e.zone = 'side'), 0)
+              FROM deck_entry e WHERE e.owner_id = d.owner_id AND e.deck_id = d.id),
+           CASE WHEN ${input.datedByLastEdit ?? false}::boolean
+                THEN greatest(
+                       date_trunc('milliseconds', d.list_changed_at),
+                       (SELECT h.created_at FROM deck_revision h
+                         WHERE h.id = d.head_revision_id AND h.owner_id = d.owner_id))
+                ELSE date_trunc('milliseconds', clock_timestamp())
+           END
+      FROM deck d
+     WHERE d.owner_id = ${owner} AND d.id = ${deckId}
     RETURNING id`.execute(scope.trx);
   const id = inserted.rows[0]?.id;
   if (id === undefined) throw new Error('a revision was not written');
