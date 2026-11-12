@@ -107,4 +107,51 @@ test.describe('Collection Browser', () => {
     );
     await expect(page.locator('table.t tbody tr.open')).toHaveCount(0);
   });
+
+  test('rapid quantity clicks serialize without losing adjustments', async ({ page }) => {
+    await setupMockApi(page, true);
+    await page.goto('/#/collection');
+
+    const searchInput = page.getByLabel(/search collection/i);
+    await searchInput.fill('Force of Will');
+
+    const lot = page.locator('tr.lot').first();
+    await expect(lot.locator('.st b')).toHaveText('2');
+
+    const addBtn = lot.getByRole('button', { name: /add one copy/i });
+    // Click twice rapidly without waiting for network response between clicks
+    await Promise.all([addBtn.click(), addBtn.click()]);
+
+    // Both adjustments must be reflected (2 -> 4)
+    await expect(lot.locator('.st b')).toHaveText('4');
+  });
+
+  test('add cards workflow clears printing and disables submit while loading', async ({ page }) => {
+    await setupMockApi(page, true);
+    await page.goto('/#/collection');
+
+    // Open Add cards bar
+    await page.getByRole('button', { name: 'Add cards', exact: true }).click();
+    const addInput = page.getByLabel('Card name to add');
+    await expect(addInput).toBeVisible();
+
+    // Type card name and pick from suggestions
+    await addInput.fill('Force of Will');
+    const pickOption = page.locator('li', { hasText: 'Force of Will' }).first();
+    await expect(pickOption).toBeVisible();
+    await pickOption.click();
+
+    // Printing select loads and submit button is enabled
+    const printingSelect = page.getByLabel(/printing to add/i);
+    await expect(printingSelect).toBeVisible();
+    await expect(printingSelect).not.toHaveValue('');
+
+    const submitBtn = page.getByRole('button', { name: /^add$/i });
+    await expect(submitBtn).toBeEnabled();
+
+    // Click Change card resets printing
+    await page.getByRole('button', { name: /change card/i }).click();
+    await expect(page.getByLabel('Card name to add')).toBeVisible();
+    await expect(submitBtn).not.toBeVisible();
+  });
 });

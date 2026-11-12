@@ -99,4 +99,42 @@ test.describe('Import Flow', () => {
     await expect(fixedRow).toContainText('fixed');
     await expect(page.getByRole('button', { name: /import 6 cards/i })).toBeVisible();
   });
+
+  test('repeated import in add mode with flagged rows allows confirming duplicate when skipping flagged rows', async ({
+    page,
+  }) => {
+    await setupMockApi(page, true);
+
+    await page.goto('/#/import');
+    await page.getByRole('button', { name: /load sample file/i }).click();
+
+    // Append DUPLICATE keyword to trigger duplicate mock fixture
+    const textarea = page.locator('#im-text');
+    const content = await textarea.inputValue();
+    await textarea.fill(`${content}\n# DUPLICATE`);
+
+    await page.getByRole('button', { name: /preview import/i }).click();
+
+    // Verify duplicate warning banner is shown
+    const duplicateWarning = page.locator('.note.w');
+    await expect(duplicateWarning).toBeVisible();
+    await expect(duplicateWarning).toContainText(/exact file was already imported/i);
+    await expect(duplicateWarning).toContainText(/Adding it again would double those cards/i);
+
+    // Verify confirmation checkbox is available
+    const confirmCheckbox = duplicateWarning.getByRole('checkbox', {
+      name: /add duplicate cards anyway/i,
+    });
+    await expect(confirmCheckbox).toBeVisible();
+    await expect(confirmCheckbox).not.toBeChecked();
+
+    // Skip flagged lines and import ready cards with duplicate confirmed
+    const skipBtn = page.getByRole('button', { name: /skip that line, import 5 cards/i });
+    await expect(skipBtn).toBeVisible();
+    await skipBtn.click();
+
+    // Successfully completes import instead of 409 rejection
+    await expect(page.locator('.steps')).toContainText('3 Done');
+    await expect(page.locator('.note')).toContainText(/Import #1 finished/i);
+  });
 });

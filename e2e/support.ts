@@ -130,6 +130,7 @@ export const SAMPLE_CARDS = [
 export async function setupMockApi(page: Page, authed = true): Promise<void> {
   let isSignedIn = authed;
   let fixedRow3: Record<string, unknown> | null = null;
+  let lastPreviewWasDuplicate = false;
   const lotEdits = new Map<string, { quantity?: number; locationId?: string | null }>();
   const locationNames: Record<string, string> = {
     '018f1a23-loc1-789a-bcde-f0123456789a': 'Legacy binder',
@@ -260,6 +261,16 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({ cards: filtered, hasMore: false, fuzzy: false }),
+      });
+    }
+
+    if (path.endsWith('/printings')) {
+      const oracleId = path.split('/')[5];
+      const card = SAMPLE_CARDS.find((c) => c.oracleId === oracleId) ?? SAMPLE_CARDS[0];
+      return route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({ printings: card?.printings ?? [] }),
       });
     }
 
@@ -553,6 +564,10 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
       const method = route.request().method();
       if (method === 'POST') {
         const body = JSON.parse(route.request().postData() || '{}') as Record<string, unknown>;
+        const isDup =
+          body['filename'] === 'duplicate.csv' ||
+          (typeof body['text'] === 'string' && body['text'].includes('DUPLICATE'));
+        lastPreviewWasDuplicate = isDup;
         return route.fulfill({
           status: 201,
           contentType: 'application/json',
@@ -580,7 +595,7 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
                 collectionBefore: 7,
                 collectionAfter: 12,
               },
-              duplicateOf: null,
+              duplicateOf: isDup ? { id: '018f1a23-dup0-789a-bcde-f0123456789a', number: 1 } : null,
               createdAt: '2026-01-01T00:00:00Z',
               committedAt: null,
               undoneAt: null,
@@ -787,6 +802,18 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
     }
 
     if (path.includes('/commit')) {
+      const commitBody = JSON.parse(route.request().postData() || '{}') as Record<string, unknown>;
+      if (lastPreviewWasDuplicate && !commitBody['confirmDuplicate']) {
+        return route.fulfill({
+          status: 409,
+          contentType: 'application/json',
+          body: JSON.stringify({
+            code: 'duplicate_import',
+            message:
+              'This exact file was already imported. Set confirmDuplicate to true to add it again.',
+          }),
+        });
+      }
       return route.fulfill({
         status: 200,
         contentType: 'application/json',

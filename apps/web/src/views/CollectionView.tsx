@@ -1,6 +1,7 @@
 import React, { useEffect, useRef, useState } from 'react';
 import {
   api,
+  type CollectionCard,
   type CollectionLot,
   type CollectionResponse,
   type CollectionSet,
@@ -92,6 +93,10 @@ export const CollectionView: React.FC = () => {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const queryGenRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
+  const dataRef = useRef(data);
+  dataRef.current = data;
+  const pendingQuantitiesRef = useRef<Map<string, number>>(new Map());
+  const lotQueuesRef = useRef<Map<string, Promise<void>>>(new Map());
 
   // Check URL hash for import filter on mount: e.g. #/collection?import=...
   useEffect(() => {
@@ -140,8 +145,35 @@ export const CollectionView: React.FC = () => {
       });
   }, []);
 
+  // Locally update a lot in state immediately (optimistic UI)
+  const updateLotLocally = (lotId: string, updates: Partial<CollectionLot>) => {
+    setData((prev) => {
+      if (!prev) return prev;
+      if (prev.group === 'card') {
+        const nextCards = prev.cards
+          .map((c) => {
+            const hasLot = c.lots.some((l) => l.id === lotId);
+            if (!hasLot) return c;
+            const nextLots = c.lots
+              .map((l) => (l.id === lotId ? { ...l, ...updates } : l))
+              .filter((l) => l.quantity > 0);
+            if (nextLots.length === 0) return null;
+            const ownedTotal = nextLots.reduce((sum, l) => sum + l.quantity, 0);
+            return { ...c, lots: nextLots, ownedTotal };
+          })
+          .filter((c): c is CollectionCard => c !== null);
+        return { ...prev, cards: nextCards };
+      } else {
+        const nextLots = prev.lots
+          .map((l) => (l.id === lotId ? { ...l, ...updates } : l))
+          .filter((l) => l.quantity > 0);
+        return { ...prev, lots: nextLots };
+      }
+    });
+  };
+
   // Fetch collection data when filters change
-  const fetchCollection = async (isLoadMore = false, silent = false) => {
+  const fetchCollection = async (isLoadMore = false, silent = false, overrideLimit?: number) => {
     if (abortRef.current) {
       abortRef.current.abort();
     }
@@ -157,7 +189,19 @@ export const CollectionView: React.FC = () => {
     setError(null);
 
     const currentOffset =
-      isLoadMore && data ? (group === 'card' ? data.cards.length : data.lots.length) : 0;
+      isLoadMore && dataRef.current
+        ? group === 'card'
+          ? dataRef.current.cards.length
+          : dataRef.current.lots.length
+        : 0;
+    const currentCount = dataRef.current
+      ? group === 'card'
+        ? dataRef.current.cards.length
+        : dataRef.current.lots.length
+      : 0;
+    const fetchLimit = isLoadMore
+      ? 50
+      : (overrideLimit ?? (silent ? Math.min(200, Math.max(50, currentCount)) : 50));
 
     try {
       const res = await api.getCollection(
@@ -171,7 +215,7 @@ export const CollectionView: React.FC = () => {
           group,
           sort,
           dir,
-          limit: 50,
+          limit: fetchLimit,
           offset: currentOffset,
         },
         { signal: ac.signal },
@@ -179,14 +223,26 @@ export const CollectionView: React.FC = () => {
 
       if (queryGenRef.current !== currentGen) return;
 
-      if (isLoadMore && data) {
+      if (isLoadMore && dataRef.current) {
         setData({
           ...res,
-          cards: group === 'card' ? [...data.cards, ...res.cards] : [],
-          lots: group === 'printing' ? [...data.lots, ...res.lots] : [],
+          cards: group === 'card' ? [...dataRef.current.cards, ...res.cards] : [],
+          lots: group === 'printing' ? [...dataRef.current.lots, ...res.lots] : [],
         });
       } else {
-        setData(res);
+        if (silent && currentCount > 200 && dataRef.current) {
+          // If we had more than 200 items loaded (beyond backend limit of 200),
+          // preserve rows beyond what was refetched so the list does not collapse.
+          if (group === 'card') {
+            const extra = dataRef.current.cards.slice(res.cards.length);
+            setData({ ...res, cards: [...res.cards, ...extra] });
+          } else {
+            const extra = dataRef.current.lots.slice(res.lots.length);
+            setData({ ...res, lots: [...res.lots, ...extra] });
+          }
+        } else {
+          setData(res);
+        }
         // If exactly 1 card matched, automatically expand it per spec/mockup
         if (res.group === 'card' && res.cards.length === 1 && res.cards[0]) {
           setOpenCards({ [res.cards[0].oracleId]: true });
@@ -223,24 +279,58 @@ export const CollectionView: React.FC = () => {
     }
   };
 
-  // Lot quantity adjustment
-  const handleLotQuantityChange = async (lot: CollectionLot, newQty: number) => {
-    if (newQty < 0) return;
-    try {
-      await api.updateCollectionLot(lot.id, { quantity: newQty });
-      await fetchCollection(false, true);
-    } catch (err: unknown) {
-      setError(err instanceof Error ? err.message : 'Could not change quantity.');
-    }
+  // Lot quantity adjustment with serialization and optimistic updates
+  const handleLotQuantityDelta = (lot: CollectionLot, delta: number) => {
+    const currentQty = pendingQuantitiesRef.current.get(lot.id) ?? lot.quantity;
+    const newQty = currentQty + delta;
+    if (newQty < 1) return;
+
+    pendingQuantitiesRef.current.set(lot.id, newQty);
+    updateLotLocally(lot.id, { quantity: newQty });
+
+    const currentPromise = lotQueuesRef.current.get(lot.id) ?? Promise.resolve();
+    const nextPromise = currentPromise
+      .then(async () => {
+        const targetQty = pendingQuantitiesRef.current.get(lot.id) ?? newQty;
+        await api.updateCollectionLot(lot.id, { quantity: targetQty });
+      })
+      .catch((err: unknown) => {
+        setError(err instanceof Error ? err.message : 'Could not change quantity.');
+      })
+      .finally(async () => {
+        if (lotQueuesRef.current.get(lot.id) === nextPromise) {
+          lotQueuesRef.current.delete(lot.id);
+          pendingQuantitiesRef.current.delete(lot.id);
+          const current = dataRef.current;
+          const count = current
+            ? current.group === 'card'
+              ? current.cards.length
+              : current.lots.length
+            : 0;
+          await fetchCollection(false, true, Math.min(200, Math.max(50, count)));
+        }
+      });
+
+    lotQueuesRef.current.set(lot.id, nextPromise);
   };
 
   // Lot location change
   const handleLotLocationChange = async (lot: CollectionLot, locId: string) => {
     try {
+      const loc = locations.find((l) => l.id === locId) ?? null;
+      updateLotLocally(lot.id, {
+        location: loc ? { id: loc.id, name: loc.name } : null,
+      });
       await api.updateCollectionLot(lot.id, {
         locationId: locId ? locId : null,
       });
-      await fetchCollection(false, true);
+      const current = dataRef.current;
+      const count = current
+        ? current.group === 'card'
+          ? current.cards.length
+          : current.lots.length
+        : 0;
+      await fetchCollection(false, true, Math.min(200, Math.max(50, count)));
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not move lot.');
     }
@@ -280,6 +370,9 @@ export const CollectionView: React.FC = () => {
   const handlePickCardToAdd = async (card: { oracleId: string; name: string }) => {
     setSelectedAddCard(card);
     setAddCardResults([]);
+    setAddPrintingId('');
+    setAddPrintings([]);
+    setAddError(null);
     try {
       const res = await api.getPrintings(card.oracleId);
       const prs = res.printings.map((p) => ({
@@ -297,8 +390,10 @@ export const CollectionView: React.FC = () => {
           : (first.finishes[0] as 'nonfoil' | 'foil' | 'etched' | undefined);
         setAddFinish(fin ?? 'nonfoil');
       }
-    } catch {
+    } catch (err: unknown) {
       setAddPrintings([]);
+      setAddPrintingId('');
+      setAddError(err instanceof Error ? err.message : 'Could not load printings for this card.');
     }
   };
 
@@ -319,6 +414,8 @@ export const CollectionView: React.FC = () => {
         `Added ${addQuantity} copy of ${selectedAddCard ? selectedAddCard.name : 'card'}.`,
       );
       setSelectedAddCard(null);
+      setAddPrintingId('');
+      setAddPrintings([]);
       setAddCardQuery('');
       void fetchCollection(false);
     } catch (err: unknown) {
@@ -596,6 +693,7 @@ export const CollectionView: React.FC = () => {
                 onClick={() => {
                   setSelectedAddCard(null);
                   setAddPrintings([]);
+                  setAddPrintingId('');
                 }}
               >
                 Change card
@@ -604,6 +702,7 @@ export const CollectionView: React.FC = () => {
                 Printing{' '}
                 <select
                   value={addPrintingId}
+                  disabled={addPrintings.length === 0}
                   onChange={(e) => {
                     setAddPrintingId(e.target.value);
                     const pr = addPrintings.find((p) => p.printingId === e.target.value);
@@ -614,11 +713,15 @@ export const CollectionView: React.FC = () => {
                   }}
                   aria-label="Printing to add"
                 >
-                  {addPrintings.map((p) => (
-                    <option key={p.printingId} value={p.printingId}>
-                      {p.set.name} ({p.set.code}) #{p.collectorNumber}
-                    </option>
-                  ))}
+                  {addPrintings.length === 0 ? (
+                    <option value="">Loading printings…</option>
+                  ) : (
+                    addPrintings.map((p) => (
+                      <option key={p.printingId} value={p.printingId}>
+                        {p.set.name} ({p.set.code}) #{p.collectorNumber}
+                      </option>
+                    ))
+                  )}
                 </select>
               </label>
               <label>
@@ -707,7 +810,12 @@ export const CollectionView: React.FC = () => {
                   </button>
                 </span>
               )}
-              <button type="button" className="btn pri" onClick={() => void handleDoAdd()}>
+              <button
+                type="button"
+                className="btn pri"
+                disabled={!addPrintingId}
+                onClick={() => void handleDoAdd()}
+              >
                 Add
               </button>
             </>
@@ -1007,9 +1115,10 @@ export const CollectionView: React.FC = () => {
                                     type="button"
                                     aria-label={`Remove one copy: ${what}`}
                                     title="Remove one copy"
-                                    onClick={() =>
-                                      void handleLotQuantityChange(lot, lot.quantity - 1)
-                                    }
+                                    disabled={lot.quantity <= 1}
+                                    onClick={() => {
+                                      handleLotQuantityDelta(lot, -1);
+                                    }}
                                   >
                                     −
                                   </button>
@@ -1018,9 +1127,9 @@ export const CollectionView: React.FC = () => {
                                     type="button"
                                     aria-label={`Add one copy: ${what}`}
                                     title="Add one copy"
-                                    onClick={() =>
-                                      void handleLotQuantityChange(lot, lot.quantity + 1)
-                                    }
+                                    onClick={() => {
+                                      handleLotQuantityDelta(lot, 1);
+                                    }}
                                   >
                                     +
                                   </button>
@@ -1203,7 +1312,10 @@ export const CollectionView: React.FC = () => {
                             type="button"
                             aria-label={`Remove one copy: ${what}`}
                             title="Remove one copy"
-                            onClick={() => void handleLotQuantityChange(lot, lot.quantity - 1)}
+                            disabled={lot.quantity <= 1}
+                            onClick={() => {
+                              handleLotQuantityDelta(lot, -1);
+                            }}
                           >
                             −
                           </button>
@@ -1212,7 +1324,9 @@ export const CollectionView: React.FC = () => {
                             type="button"
                             aria-label={`Add one copy: ${what}`}
                             title="Add one copy"
-                            onClick={() => void handleLotQuantityChange(lot, lot.quantity + 1)}
+                            onClick={() => {
+                              handleLotQuantityDelta(lot, 1);
+                            }}
                           >
                             +
                           </button>

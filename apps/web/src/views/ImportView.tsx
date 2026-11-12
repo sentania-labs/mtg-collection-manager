@@ -73,6 +73,7 @@ export const ImportView: React.FC = () => {
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const firstAttentionRef = useRef<HTMLTableRowElement | null>(null);
+  const inFlightPrintingsRef = useRef<Set<number>>(new Set());
 
   // Load locations and earlier imports
   useEffect(() => {
@@ -89,13 +90,21 @@ export const ImportView: React.FC = () => {
   useEffect(() => {
     if (!currentImport) return;
     for (const r of rows) {
-      if (r.status === 'needs_printing' && !rowPrintings[r.line]) {
+      if (
+        r.status === 'needs_printing' &&
+        !rowPrintings[r.line] &&
+        !inFlightPrintingsRef.current.has(r.line)
+      ) {
+        inFlightPrintingsRef.current.add(r.line);
         void api
           .getRowPrintings(currentImport.id, r.line)
           .then((prs) => {
             setRowPrintings((prev) => ({ ...prev, [r.line]: prs }));
           })
-          .catch(() => {});
+          .catch(() => {})
+          .finally(() => {
+            inFlightPrintingsRef.current.delete(r.line);
+          });
       }
     }
   }, [currentImport, rows, rowPrintings]);
@@ -164,23 +173,11 @@ export const ImportView: React.FC = () => {
       setCurrentImport(res.import);
       setDuplicateWarningDismissed(false);
 
-      // Load preview rows
+      // Load preview rows (candidate printings are preloaded by useEffect)
       const allRows = await loadAllRows(res.import.id);
       setRows(allRows);
       setFilter('all');
       setStep(2);
-
-      // Preload candidate printings for any lines needing printing selection
-      for (const r of allRows) {
-        if (r.status === 'needs_printing') {
-          void api
-            .getRowPrintings(res.import.id, r.line)
-            .then((prs) => {
-              setRowPrintings((prev) => ({ ...prev, [r.line]: prs }));
-            })
-            .catch(() => {});
-        }
-      }
     } catch (err: unknown) {
       setError(err instanceof Error ? err.message : 'Could not preview import.');
     } finally {
@@ -206,12 +203,15 @@ export const ImportView: React.FC = () => {
 
   // Step 2: Load candidate printings for an attention row
   const handleLoadPrintings = async (line: number) => {
-    if (!currentImport || rowPrintings[line]) return;
+    if (!currentImport || rowPrintings[line] || inFlightPrintingsRef.current.has(line)) return;
+    inFlightPrintingsRef.current.add(line);
     try {
       const prs = await api.getRowPrintings(currentImport.id, line);
       setRowPrintings((prev) => ({ ...prev, [line]: prs }));
     } catch {
       // Ignored
+    } finally {
+      inFlightPrintingsRef.current.delete(line);
     }
   };
 
@@ -314,6 +314,7 @@ export const ImportView: React.FC = () => {
 
   // Discard preview and back to step 1
   const handleBackToStep1 = async () => {
+    inFlightPrintingsRef.current.clear();
     if (currentImport) {
       try {
         await api.discardImport(currentImport.id);
@@ -590,22 +591,47 @@ export const ImportView: React.FC = () => {
           {/* Warning on repeat import */}
           {isDuplicate && (
             <div className="note w" role="alert" style={{ margin: '8px 0' }}>
-              This exact file was already imported as import #{currentImport.duplicateOf?.number}.{' '}
-              {mode === 'add' ? (
-                <>
-                  Adding it again would double those cards.{' '}
-                  <span className="acts">
-                    <button
-                      type="button"
-                      className="lnk"
-                      onClick={() => void handleSwitchToSetMode()}
-                    >
-                      Switch to “set quantities to match the file”
-                    </button>
-                  </span>
-                </>
-              ) : (
-                'With “set quantities to match the file” nothing is doubled.'
+              <div>
+                This exact file was already imported as import #{currentImport.duplicateOf?.number}.{' '}
+                {mode === 'add'
+                  ? 'Adding it again would double those cards.'
+                  : 'With “set quantities to match the file” nothing is doubled.'}
+              </div>
+              {mode === 'add' && (
+                <div
+                  style={{
+                    marginTop: 6,
+                    display: 'flex',
+                    gap: 12,
+                    alignItems: 'center',
+                    flexWrap: 'wrap',
+                  }}
+                >
+                  <button
+                    type="button"
+                    className="lnk"
+                    onClick={() => void handleSwitchToSetMode()}
+                  >
+                    Switch to “set quantities to match the file”
+                  </button>
+                  <label
+                    style={{
+                      display: 'inline-flex',
+                      alignItems: 'center',
+                      gap: 6,
+                      cursor: 'pointer',
+                    }}
+                  >
+                    <input
+                      type="checkbox"
+                      checked={duplicateWarningDismissed}
+                      onChange={(e) => {
+                        setDuplicateWarningDismissed(e.target.checked);
+                      }}
+                    />
+                    I understand this file was already imported; add duplicate cards anyway
+                  </label>
+                </div>
               )}
             </div>
           )}
@@ -704,7 +730,13 @@ export const ImportView: React.FC = () => {
                       type="button"
                       className="lnk"
                       style={{ marginLeft: 8 }}
-                      onClick={() => void handleCommit(false)}
+                      onClick={() => {
+                        const confirmDup = isDuplicate && mode === 'add';
+                        if (confirmDup) {
+                          setDuplicateWarningDismissed(true);
+                        }
+                        void handleCommit(confirmDup);
+                      }}
                     >
                       Skip {needsAttention === 1 ? 'that line' : `those ${needsAttention} lines`},
                       import {summary.cardsAdded} cards
@@ -715,10 +747,11 @@ export const ImportView: React.FC = () => {
                     type="button"
                     className="btn pri"
                     onClick={() => {
-                      if (isDuplicate && mode === 'add' && !duplicateWarningDismissed) {
+                      const confirmDup = isDuplicate && mode === 'add';
+                      if (confirmDup) {
                         setDuplicateWarningDismissed(true);
                       }
-                      void handleCommit(true);
+                      void handleCommit(confirmDup);
                     }}
                   >
                     Import {summary.cardsAdded} cards
