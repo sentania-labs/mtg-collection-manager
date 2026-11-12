@@ -12,8 +12,10 @@ const config = {
     baseURL: process.env.BASE_URL || 'http://127.0.0.1:5173',
     trace: 'on-first-retry' as const,
     launchOptions: {
-      executablePath: '/usr/bin/google-chrome',
-      args: ['--no-sandbox', '--disable-setuid-sandbox', '--disable-gpu'],
+      ...(process.env.PLAYWRIGHT_CHROME_PATH
+        ? { executablePath: process.env.PLAYWRIGHT_CHROME_PATH }
+        : {}),
+      args: process.env.PLAYWRIGHT_NO_SANDBOX ? ['--no-sandbox', '--disable-setuid-sandbox'] : [],
     },
   },
   ...(!process.env.BASE_URL

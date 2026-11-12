@@ -117,7 +117,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
     }
   };
 
-  const handleUpdateSetting = async (key: string, val: unknown) => {
+  const handleUpdateSetting = async (key: string, val: unknown): Promise<boolean> => {
     setAdminError(null);
     setAdminSuccess(null);
     try {
@@ -127,8 +127,10 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
       setAdminSettings((prev) =>
         prev ? prev.map((s) => (s.key === key ? { ...s, value: val } : s)) : null,
       );
+      return true;
     } catch (err: unknown) {
       setAdminError(err instanceof Error ? err.message : 'Failed to update setting');
+      return false;
     }
   };
 
@@ -289,9 +291,17 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
                             aria-label={meta.label}
                             style={{ width: 100 }}
                             onBlur={(e) => {
-                              const val = Number(e.target.value);
-                              if (!Number.isNaN(val) && val !== s.value) {
-                                void handleUpdateSetting(s.key, val);
+                              const input = e.target;
+                              const raw = input.value.trim();
+                              const val = Number(raw);
+                              if (raw === '' || Number.isNaN(val)) {
+                                input.value = String(s.value);
+                                return;
+                              }
+                              if (val !== s.value) {
+                                void handleUpdateSetting(s.key, val).then((ok) => {
+                                  if (!ok) input.value = String(s.value);
+                                });
                               }
                             }}
                           />

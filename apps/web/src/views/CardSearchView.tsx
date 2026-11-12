@@ -64,6 +64,8 @@ export const CardSearchView: React.FC = () => {
   const searchInputRef = useRef<HTMLInputElement>(null);
   const searchGenRef = useRef(0);
   const searchAbortRef = useRef<AbortController | null>(null);
+  const loadMoreAbortRef = useRef<AbortController | null>(null);
+  const loadedParamsRef = useRef({ q: '', format: '', extras: false });
   const expandedOracleIdRef = useRef<string | null>(null);
   const detailAbortRef = useRef<AbortController | null>(null);
 
@@ -110,6 +112,12 @@ export const CardSearchView: React.FC = () => {
     searchAbortRef.current = ac;
     const currentGen = ++searchGenRef.current;
 
+    if (loadMoreAbortRef.current) {
+      loadMoreAbortRef.current.abort();
+      loadMoreAbortRef.current = null;
+    }
+    setLoadingMore(false);
+
     // Reset expansion state for new search
     setExpandedOracleId(null);
     setExpandedDetail(null);
@@ -135,6 +143,7 @@ export const CardSearchView: React.FC = () => {
       if (searchGenRef.current !== currentGen) {
         return;
       }
+      loadedParamsRef.current = { q: qVal, format: fmtVal, extras: extVal };
       setCards(res.cards);
       setFuzzy(res.fuzzy);
       setHasMore(res.hasMore);
@@ -170,15 +179,21 @@ export const CardSearchView: React.FC = () => {
     setLoadingMore(true);
     setError(null);
     const currentGen = searchGenRef.current;
+    const ac = new AbortController();
+    loadMoreAbortRef.current = ac;
+    const loaded = loadedParamsRef.current;
     try {
-      const res = await api.searchCards({
-        q: query.trim() || undefined,
-        format: format || undefined,
-        extras,
-        include: 'printings',
-        limit: 20,
-        offset: cards.length,
-      });
+      const res = await api.searchCards(
+        {
+          q: loaded.q.trim() || undefined,
+          format: loaded.format || undefined,
+          extras: loaded.extras,
+          include: 'printings',
+          limit: 20,
+          offset: cards.length,
+        },
+        { signal: ac.signal },
+      );
       if (searchGenRef.current !== currentGen) {
         return;
       }
