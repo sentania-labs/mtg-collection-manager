@@ -1,11 +1,13 @@
 import { createHash } from 'node:crypto';
 import {
   foldCardName,
+  foldLocationName,
   foundInReconciling,
-  lotKey,
+  LOCATION_NAME_MAX,
   MAX_LOT_QUANTITY,
   needsPrinting,
   parseImport,
+  placedLotKey,
   reconcileImport,
   resolveLine,
   type CandidateCard,
@@ -19,6 +21,7 @@ import {
   type ImportRowStatus,
   type ImportSuggestion,
   type LineFix,
+  type LocationKind,
   type LineLookup,
   type ParsedLine,
   type ReconcileInput,
@@ -55,6 +58,16 @@ export interface ImportView {
   location: { id: string; name: string } | null;
   summary: ImportBatchSummary;
   /**
+   * The locations the file's own lines named that the account did not have:
+   * the names a preview would make, the ones a commit made, and the ones
+   * undoing it then removed because nothing was left in them.
+   */
+  locations: {
+    toCreate: string[];
+    created: { id: string; name: string }[];
+    removed: string[];
+  };
+  /**
    * An earlier import of this exact file that is still in the collection.
    * Committing this one in `add` mode would count those cards twice.
    */
@@ -77,8 +90,23 @@ export interface ImportRowView {
     finish: string;
     condition: string;
     language: string;
+    /** The location the file gives for the line. Empty when it gives none. */
+    location: string;
   };
   status: ImportRowStatus;
+  /**
+   * Where this line's cards go, once the line is going to be imported (null
+   * for a line that is skipped). `fromFile` is true when the file named the
+   * place and false when the import's own choice applies; `name` is null for
+   * nowhere in particular. `willCreate` is true while the location is yet to
+   * be made.
+   */
+  destination: {
+    id: string | null;
+    name: string | null;
+    fromFile: boolean;
+    willCreate: boolean;
+  } | null;
   /** The earlier line this one repeats. Its quantity is counted there. */
   combinedInto: number | null;
   card: { oracleId: string; name: string } | null;
@@ -380,6 +408,11 @@ function toImport(row: BatchRow): ImportView {
     location:
       row.location_id === null ? null : { id: row.location_id, name: row.location_name ?? '' },
     summary: row.summary,
+    locations: {
+      toCreate: row.summary.locationsToCreate ?? [],
+      created: row.summary.createdLocations ?? [],
+      removed: row.summary.removedLocations ?? [],
+    },
     duplicateOf:
       row.duplicate_id === null ||
       row.duplicate_number === null ||
@@ -451,16 +484,24 @@ async function collectionSize(scope: ActorScope): Promise<number> {
   return Number(result.rows[0]?.cards ?? 0);
 }
 
-/** The lots the account holds in one place, of the given printings, by what they hold. */
+/**
+ * The lots the account holds in the given places, of the given printings, by
+ * where they are and what they hold. A place is a location's id, or null for
+ * nowhere in particular.
+ */
 async function existingLots(
   scope: ActorScope,
-  locationId: string | null,
+  locationIds: readonly (string | null)[],
   printingIds: readonly string[],
 ): Promise<Map<string, ExistingLot>> {
   const lots = new Map<string, ExistingLot>();
+  const places = locationIds.filter((id): id is string => id !== null);
+  const nowhere = locationIds.includes(null);
+  if (places.length === 0 && !nowhere) return lots;
   for (const ids of chunks([...new Set(printingIds)])) {
     const rows = await sql<{
       id: string;
+      location_id: string | null;
       printing_id: string;
       finish: Finish;
       condition: Condition;
@@ -468,15 +509,15 @@ async function existingLots(
       quantity: number;
       copies: string;
     }>`
-      SELECT l.id, l.printing_id, l.finish, l.condition, l.language, l.quantity,
+      SELECT l.id, l.location_id, l.printing_id, l.finish, l.condition, l.language, l.quantity,
              (SELECT count(*) FROM physical_copy c WHERE c.lot_id = l.id) AS copies
         FROM inventory_lot l
        WHERE l.owner_id = ${scope.actor.userId} AND l.quantity > 0
-         AND l.location_id IS NOT DISTINCT FROM ${locationId}::uuid
+         AND (l.location_id = ANY(${places}::uuid[]) OR (${nowhere} AND l.location_id IS NULL))
          AND l.printing_id = ANY(${ids}::uuid[])`.execute(scope.trx);
     for (const row of rows.rows) {
       lots.set(
-        lotKey({
+        placedLotKey(row.location_id ?? '', {
           printingId: row.printing_id,
           finish: row.finish,
           condition: row.condition,
@@ -500,6 +541,9 @@ interface Reconciled {
   delta: number;
   issue: ImportIssue | null;
   message: string | null;
+  place_name: string | null;
+  place_id: string | null;
+  place_new: boolean;
 }
 
 /** A row as reconciliation reads it: what it resolved to, and what was last written on it. */
@@ -509,9 +553,109 @@ interface ResolvedRow extends Reconciled {
   condition: Condition | null;
   language: string | null;
   quantity: number | null;
+  /** The location the file gave this line. Empty when it gave none. */
+  location: string;
 }
 
-function reconcileInput(row: ResolvedRow): ReconcileInput {
+/** The location a stored line names. Lines stored before files could name one name none. */
+function lineLocation(raw: ParsedLine): string {
+  return (raw as Partial<ParsedLine>).location ?? '';
+}
+
+/** The place of a location the import will make, in the form reconciliation compares places. */
+const newPlace = (folded: string) => `new:${folded}`;
+
+/** Where each line of a batch goes, worked out against the account's locations as they are now. */
+interface Placing {
+  /** Per line number: the place key, and what is stored on the row. */
+  readonly byLine: ReadonlyMap<
+    number,
+    {
+      place: string;
+      name: string | null;
+      id: string | null;
+      isNew: boolean;
+      locationId: string | null;
+    }
+  >;
+}
+
+/**
+ * Matches the locations the file names against the account's own, ignoring
+ * case and the white space around a name. A name the account has none of is
+ * to be made, in the spelling of its first line. Where several locations
+ * share a name (one inside another), the top-level one is meant, then the
+ * oldest. Only the actor's own locations are ever read.
+ */
+async function placeLines(
+  scope: ActorScope,
+  batchLocationId: string | null,
+  rows: readonly ResolvedRow[],
+): Promise<Placing> {
+  const named = rows.filter((row) => foldLocationName(row.location) !== '');
+  const known = new Map<string, { id: string; name: string }>();
+  if (named.length > 0) {
+    const locations = await scope.trx
+      .selectFrom('location')
+      .select(['id', 'name', 'parent_id', 'created_at'])
+      .where('owner_id', '=', scope.actor.userId)
+      .orderBy(sql`parent_id IS NOT NULL`)
+      .orderBy('created_at')
+      .orderBy('id')
+      .execute();
+    for (const location of locations) {
+      const key = foldLocationName(location.name);
+      if (!known.has(key)) known.set(key, { id: location.id, name: location.name });
+    }
+  }
+  const spelling = new Map<string, string>();
+  const byLine = new Map<
+    number,
+    {
+      place: string;
+      name: string | null;
+      id: string | null;
+      isNew: boolean;
+      locationId: string | null;
+    }
+  >();
+  for (const row of rows) {
+    const key = foldLocationName(row.location);
+    if (key === '') {
+      byLine.set(row.line_no, {
+        place: batchLocationId ?? '',
+        name: null,
+        id: null,
+        isNew: false,
+        locationId: batchLocationId,
+      });
+      continue;
+    }
+    const found = known.get(key);
+    if (found) {
+      byLine.set(row.line_no, {
+        place: found.id,
+        name: found.name,
+        id: found.id,
+        isNew: false,
+        locationId: found.id,
+      });
+      continue;
+    }
+    const name = spelling.get(key) ?? row.location.trim();
+    spelling.set(key, name);
+    byLine.set(row.line_no, {
+      place: newPlace(key),
+      name,
+      id: null,
+      isNew: true,
+      locationId: null,
+    });
+  }
+  return { byLine };
+}
+
+function reconcileInput(row: ResolvedRow, place: string): ReconcileInput {
   // What reconciliation itself found last time is about the collection and
   // not the line; it is worked out afresh each time.
   const issue = row.issue !== null && foundInReconciling(row.issue) ? null : row.issue;
@@ -525,6 +669,7 @@ function reconcileInput(row: ResolvedRow): ReconcileInput {
   ) {
     return {
       lineNo: row.line_no,
+      place,
       lot: {
         printingId: row.printing_id,
         finish: row.finish,
@@ -537,6 +682,7 @@ function reconcileInput(row: ResolvedRow): ReconcileInput {
   }
   return {
     lineNo: row.line_no,
+    place,
     lot: null,
     blocked: issue !== null && needsPrinting(issue) ? 'needs_printing' : 'problem',
   };
@@ -551,10 +697,19 @@ async function reconcileRows(
   batch: { mode: ImportMode; locationId: string | null },
   rows: readonly ResolvedRow[],
 ): Promise<{ rows: Reconciled[]; summary: ImportBatchSummary }> {
-  const inputs = rows.map(reconcileInput);
+  const placing = await placeLines(scope, batch.locationId, rows);
+  const placeOf = (row: ResolvedRow) => placing.byLine.get(row.line_no);
+  const inputs = rows.map((row) => reconcileInput(row, placeOf(row)?.place ?? ''));
+  // The lots already held in the places lines go to. A location still to be
+  // made holds nothing.
+  const places = new Set<string | null>();
+  for (const [position, input] of inputs.entries()) {
+    const at = rows[position] && placeOf(rows[position]);
+    if (input.lot && at && !at.isNew) places.add(at.locationId);
+  }
   const existing = await existingLots(
     scope,
-    batch.locationId,
+    [...places],
     inputs.flatMap((input) => (input.lot ? [input.lot.printingId] : [])),
   );
   const result = reconcileImport(inputs, batch.mode, existing);
@@ -563,6 +718,7 @@ async function reconcileRows(
     const row = rows[position];
     const stored = row?.issue ?? null;
     const own = stored !== null && foundInReconciling(stored) ? null : stored;
+    const at = row && placeOf(row);
     return {
       line_no: line.lineNo,
       status: line.status,
@@ -573,8 +729,23 @@ async function reconcileRows(
       delta: line.delta,
       issue: line.issue ?? own,
       message: line.issue ? line.message : own === null ? null : (row?.message ?? null),
+      place_name: at?.name ?? null,
+      place_id: at?.id ?? null,
+      place_new: at?.isNew ?? false,
     };
   });
+  // Only a line that brings cards into a place that does not exist yet makes it.
+  const toCreate: string[] = [];
+  const seen = new Set<string>();
+  for (const line of reconciled) {
+    if (line.place_new && line.place_name !== null && makesLocation(line)) {
+      const key = foldLocationName(line.place_name);
+      if (!seen.has(key)) {
+        seen.add(key);
+        toCreate.push(line.place_name);
+      }
+    }
+  }
   return {
     rows: reconciled,
     summary: {
@@ -582,8 +753,18 @@ async function reconcileRows(
       collectionBefore,
       collectionAfter: collectionBefore + result.summary.delta,
       locationId: batch.locationId,
+      locationsToCreate: toCreate,
     },
   };
+}
+
+/** True for a line whose cards start a lot, so that the place it names has to exist. */
+function makesLocation(line: {
+  status: ImportRowStatus;
+  combined_into: number | null;
+  delta: number;
+}): boolean {
+  return line.status === 'new' && line.combined_into === null && line.delta > 0;
 }
 
 const RECONCILED_KEYS = [
@@ -595,6 +776,9 @@ const RECONCILED_KEYS = [
   'delta',
   'issue',
   'message',
+  'place_name',
+  'place_id',
+  'place_new',
 ] as const;
 
 /**
@@ -615,13 +799,18 @@ async function reconcileBatch(
       'condition',
       'language',
       'quantity',
+      'raw',
       ...RECONCILED_KEYS,
     ])
     .where('owner_id', '=', owner)
     .where('batch_id', '=', batch.id)
     .orderBy('line_no')
     .execute();
-  const { rows, summary } = await reconcileRows(scope, batch, stored);
+  const { rows, summary } = await reconcileRows(
+    scope,
+    batch,
+    stored.map((row) => ({ ...row, location: lineLocation(row.raw) })),
+  );
 
   const changed = rows.filter((row, position) => {
     const before = stored[position];
@@ -633,11 +822,13 @@ async function reconcileBatch(
          SET status = x.status, combined_into = x.combined_into, lot_id = x.lot_id,
              lot_quantity_before = x.lot_quantity_before,
              effective_quantity = x.effective_quantity, delta = x.delta,
-             issue = x.issue, message = x.message
+             issue = x.issue, message = x.message,
+             place_name = x.place_name, place_id = x.place_id, place_new = x.place_new
         FROM jsonb_to_recordset(${JSON.stringify(chunk)}::jsonb)
              AS x(line_no integer, status text, combined_into integer, lot_id uuid,
                   lot_quantity_before integer, effective_quantity integer, delta integer,
-                  issue text, message text)
+                  issue text, message text, place_name text, place_id uuid,
+                  place_new boolean)
        WHERE r.owner_id = ${owner} AND r.batch_id = ${batch.id} AND r.line_no = x.line_no`.execute(
       scope.trx,
     );
@@ -732,7 +923,11 @@ export async function previewImport(scope: ActorScope, input: PreviewInput): Pro
         quantity: resolution?.quantity ?? null,
         issue: resolution?.issue ?? null,
         message: resolution?.message ?? null,
+        location: line.location,
         // Not reconciled yet: these are what reconcileRows works out.
+        place_name: null,
+        place_id: null,
+        place_new: false,
         status: 'problem',
         combined_into: null,
         lot_id: null,
@@ -775,6 +970,9 @@ export async function previewImport(scope: ActorScope, input: PreviewInput): Pro
       delta: reconciled.delta,
       issue: reconciled.issue,
       message: reconciled.message,
+      place_name: reconciled.place_name,
+      place_id: reconciled.place_id,
+      place_new: reconciled.place_new,
     };
   });
   for (const chunk of chunks(values)) {
@@ -849,6 +1047,11 @@ interface RowRow {
   lot_quantity_before: number | null;
   effective_quantity: number | null;
   delta: number;
+  place_name: string | null;
+  place_id: string | null;
+  place_new: boolean;
+  batch_location_id: string | null;
+  batch_location_name: string | null;
 }
 
 function toRow(row: RowRow): ImportRowView {
@@ -863,7 +1066,24 @@ function toRow(row: RowRow): ImportRowView {
       finish: row.raw.finish,
       condition: row.raw.condition,
       language: row.raw.language,
+      location: lineLocation(row.raw),
     },
+    destination:
+      row.status !== 'new' && row.status !== 'merge'
+        ? null
+        : row.place_name !== null
+          ? {
+              id: row.place_id,
+              name: row.place_name,
+              fromFile: true,
+              willCreate: row.place_new,
+            }
+          : {
+              id: row.batch_location_id,
+              name: row.batch_location_name,
+              fromFile: false,
+              willCreate: false,
+            },
     status: row.status,
     combinedInto: row.combined_into,
     card:
@@ -902,8 +1122,12 @@ const ROW_SELECT = sql`
          r.printing_id, p.set_code, s.name AS set_name, p.collector_number,
          p.lang AS printing_lang, p.released_at::text AS released_at, p.finishes,
          r.finish, r.condition, r.language, r.quantity, r.issue, r.message, r.suggestion,
-         r.lot_id, r.lot_quantity_before, r.effective_quantity, r.delta
+         r.lot_id, r.lot_quantity_before, r.effective_quantity, r.delta,
+         r.place_name, r.place_id, r.place_new,
+         b.location_id AS batch_location_id, bl.name AS batch_location_name
     FROM import_row r
+    JOIN import_batch b ON b.owner_id = r.owner_id AND b.id = r.batch_id
+    LEFT JOIN location bl ON bl.owner_id = b.owner_id AND bl.id = b.location_id
     LEFT JOIN oracle_card o ON o.oracle_id = r.oracle_id
     LEFT JOIN printing p ON p.printing_id = r.printing_id
     LEFT JOIN card_set s ON s.set_code = p.set_code`;
@@ -1063,6 +1287,116 @@ export type CommitOutcome =
   /** The collection changed since the preview. The preview has been brought up to date; nothing was imported. */
   | { committed: false; import: ImportView };
 
+/** What ManaBox calls a place, as a kind of location. A file that does not say gets a binder. */
+function locationKind(fileType: string): LocationKind {
+  switch (fileType.trim().toLowerCase()) {
+    case '':
+    case 'binder':
+      return 'binder';
+    case 'deck':
+      return 'deck_box';
+    default:
+      return 'other';
+  }
+}
+
+/**
+ * Makes the locations a batch's lines name and the account lacks, at the top
+ * level, and notes the location on every row that goes there. A location is
+ * made only when a line puts cards in it. Returns the locations made.
+ */
+async function createLocations(
+  scope: ActorScope,
+  batchId: string,
+): Promise<{ id: string; name: string }[]> {
+  const owner = scope.actor.userId;
+  const rows = await scope.trx
+    .selectFrom('import_row')
+    .select(['line_no', 'raw', 'status', 'combined_into', 'delta', 'place_name'])
+    .where('owner_id', '=', owner)
+    .where('batch_id', '=', batchId)
+    .where('place_new', '=', true)
+    .orderBy('line_no')
+    .execute();
+  const made = new Map<string, { id: string; name: string }>();
+  for (const row of rows) {
+    if (row.place_name === null || !makesLocation(row)) continue;
+    const key = foldLocationName(row.place_name);
+    if (made.has(key)) continue;
+    const name = row.place_name.slice(0, LOCATION_NAME_MAX).trim();
+    const location = await scope.trx
+      .insertInto('location')
+      .values({
+        owner_id: owner,
+        name,
+        kind: locationKind((row.raw as Partial<ParsedLine>).locationType ?? ''),
+        parent_id: null,
+      })
+      .returning('id')
+      .executeTakeFirstOrThrow();
+    made.set(key, { id: location.id, name });
+  }
+  const lines = new Map<string, number[]>();
+  for (const row of rows) {
+    const location =
+      row.place_name === null ? undefined : made.get(foldLocationName(row.place_name));
+    if (location) lines.set(location.id, [...(lines.get(location.id) ?? []), row.line_no]);
+  }
+  for (const [placeId, lineNos] of lines) {
+    for (const chunk of chunks(lineNos)) {
+      await scope.trx
+        .updateTable('import_row')
+        .set({ place_id: placeId, place_new: false })
+        .where('owner_id', '=', owner)
+        .where('batch_id', '=', batchId)
+        .where('line_no', 'in', chunk)
+        .execute();
+    }
+  }
+  return [...made.values()];
+}
+
+/**
+ * Removes the locations an import made, as far as they are empty: nothing
+ * left in them and no other location inside. Cards the account has moved
+ * there since keep their location. Returns the names removed.
+ */
+async function removeCreatedLocations(
+  scope: ActorScope,
+  created: readonly { id: string; name: string }[],
+): Promise<string[]> {
+  const owner = scope.actor.userId;
+  const removed: string[] = [];
+  for (const { id } of created) {
+    const empty = await sql<{ name: string }>`
+      SELECT loc.name
+        FROM location loc
+       WHERE loc.owner_id = ${owner} AND loc.id = ${id}
+         AND NOT EXISTS (SELECT 1 FROM location c WHERE c.owner_id = ${owner} AND c.parent_id = loc.id)
+         AND NOT EXISTS (SELECT 1 FROM inventory_lot l
+                          WHERE l.owner_id = ${owner} AND l.location_id = loc.id AND l.quantity > 0)`.execute(
+      scope.trx,
+    );
+    const name = empty.rows[0]?.name;
+    if (name === undefined) continue;
+    // Emptied lots are history. They no longer need to say where they were.
+    await scope.trx
+      .updateTable('inventory_lot')
+      .set({ location_id: null })
+      .where('owner_id', '=', owner)
+      .where('location_id', '=', id)
+      .where('quantity', '=', 0)
+      .execute();
+    await scope.trx
+      .deleteFrom('location')
+      .where('owner_id', '=', owner)
+      .where('id', '=', id)
+      .execute();
+    removed.push(name);
+  }
+  return removed;
+}
+
 /**
  * Applies a preview to the collection, in one transaction, exactly as it was
  * previewed. If the collection has changed since, so that the preview no
@@ -1089,6 +1423,8 @@ export async function commitImport(
   const stale =
     changedRows > 0 ||
     PREVIEWED.some((key) => summary[key] !== batch.summary[key]) ||
+    (summary.locationsToCreate ?? []).join('\n') !==
+      (batch.summary.locationsToCreate ?? []).join('\n') ||
     (batch.summary.locationId !== undefined && batch.summary.locationId !== locationId);
   if (stale) return { committed: false, import: await requireImport(scope, id) };
 
@@ -1108,6 +1444,12 @@ export async function commitImport(
     );
   }
 
+  // 0. Locations the file names that the account does not have: make them,
+  // and say on the rows which they are. Lines in a place the file named go
+  // there; the others go where the import was told to put them.
+  const created = await createLocations(scope, id);
+  const target = sql`(CASE WHEN r.place_name IS NOT NULL THEN r.place_id ELSE ${locationId}::uuid END)`;
+
   // 1. Lots the account already has: change their quantity.
   await sql`
     UPDATE inventory_lot l
@@ -1120,7 +1462,7 @@ export async function commitImport(
   await sql`
     INSERT INTO inventory_lot
            (owner_id, printing_id, finish, condition, language, location_id, quantity)
-    SELECT ${owner}, r.printing_id, r.finish, r.condition, r.language, ${locationId}::uuid, r.delta
+    SELECT ${owner}, r.printing_id, r.finish, r.condition, r.language, ${target}, r.delta
       FROM import_row r
      WHERE r.owner_id = ${owner} AND r.batch_id = ${id}
        AND r.status = 'new' AND r.combined_into IS NULL AND r.delta > 0`.execute(scope.trx);
@@ -1132,7 +1474,7 @@ export async function commitImport(
        AND l.owner_id = ${owner} AND l.quantity > 0
        AND l.printing_id = r.printing_id AND l.finish = r.finish
        AND l.condition = r.condition AND l.language = r.language
-       AND l.location_id IS NOT DISTINCT FROM ${locationId}::uuid`.execute(scope.trx);
+       AND l.location_id IS NOT DISTINCT FROM ${target}`.execute(scope.trx);
   // 3. The ledger: one row per lot changed, naming this import.
   await sql`
     INSERT INTO inventory_ledger (owner_id, lot_id, delta, reason, import_batch_id)
@@ -1154,6 +1496,7 @@ export async function commitImport(
     ...summary,
     skipped: summary.needsPrinting + summary.problem,
     printings: Number(applied.rows[0]?.printings ?? 0),
+    createdLocations: created,
   };
   await sql`
     UPDATE import_batch b
@@ -1246,9 +1589,14 @@ export async function undoImport(scope: ActorScope, id: string): Promise<ImportV
     }
     throw error;
   }
+  const removed = await removeCreatedLocations(scope, batch.summary.createdLocations ?? []);
   await scope.trx
     .updateTable('import_batch')
-    .set({ status: 'undone', undone_at: sql<Date>`now()` })
+    .set({
+      status: 'undone',
+      undone_at: sql<Date>`now()`,
+      summary: JSON.stringify({ ...batch.summary, removedLocations: removed }),
+    })
     .where('owner_id', '=', owner)
     .where('id', '=', id)
     .execute();

@@ -98,6 +98,11 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
   or none.
 - **No guessed printings.** A line that does not identify one printing is
   held until one is chosen, and skipped otherwise (decision D2).
+- **Locations from the file.** A ManaBox binder name puts a line's cards in a
+  location of that name, made for the account if it has none (case and
+  surrounding spaces ignored). Lines with no location follow the import's
+  choice. The preview shows where each line goes and which locations will be
+  made; undo removes the ones it made that are then empty.
 - **The same file twice.** Set to match the file, a second import changes
   nothing. Set to add, it is refused until confirmed.
 - **Undo.** Any committed import can be taken back out, as long as its cards

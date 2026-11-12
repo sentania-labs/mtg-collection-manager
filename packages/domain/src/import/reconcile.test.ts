@@ -1,6 +1,10 @@
 import { describe, expect, it } from 'vitest';
-import { lotKey } from '../inventory.js';
-import { reconcileImport, type ExistingLot, type ReconcileInput } from './reconcile.js';
+import {
+  placedLotKey,
+  reconcileImport,
+  type ExistingLot,
+  type ReconcileInput,
+} from './reconcile.js';
 
 const attrs = (printingId: string, finish: 'nonfoil' | 'foil' = 'nonfoil') =>
   ({ printingId, finish, condition: 'NM', language: 'en' }) as const;
@@ -10,16 +14,23 @@ function card(
   printingId: string,
   quantity: number,
   finish?: 'foil',
+  place?: string,
 ): ReconcileInput {
-  return { lineNo, lot: { ...attrs(printingId, finish), quantity }, blocked: null };
+  return {
+    lineNo,
+    lot: { ...attrs(printingId, finish), quantity },
+    blocked: null,
+    ...(place === undefined ? {} : { place }),
+  };
 }
 
 function owned(
   entries: [printingId: string, quantity: number, copies?: number][],
+  place = '',
 ): Map<string, ExistingLot> {
   return new Map(
     entries.map(([printingId, quantity, copies = 0]) => [
-      lotKey(attrs(printingId)),
+      placedLotKey(place, attrs(printingId)),
       { lotId: `lot-${printingId}`, quantity, copies },
     ]),
   );
@@ -229,5 +240,66 @@ describe('reconcileImport, setting quantities to match the file', () => {
       status: 'merge',
       delta: -1,
     });
+  });
+});
+
+describe('reconcileImport, with a place for each line', () => {
+  it('keeps two lines of the same card in different places apart', () => {
+    const { lines, summary } = reconcileImport(
+      [card(2, 'a', 2, undefined, 'binder'), card(3, 'a', 1, undefined, 'box')],
+      'add',
+      owned([]),
+    );
+    expect(lines.map((line) => [line.status, line.combinedInto, line.delta])).toEqual([
+      ['new', null, 2],
+      ['new', null, 1],
+    ]);
+    expect(summary).toMatchObject({ new: 2, combined: 0, cardsAdded: 3, lotsChanged: 2 });
+  });
+
+  it('still combines lines of the same card in the same place', () => {
+    const { lines, summary } = reconcileImport(
+      [card(2, 'a', 2, undefined, 'binder'), card(3, 'a', 1, undefined, 'binder')],
+      'add',
+      owned([]),
+    );
+    expect(lines.map((line) => [line.combinedInto, line.delta])).toEqual([
+      [null, 3],
+      [2, 0],
+    ]);
+    expect(summary).toMatchObject({ new: 1, combined: 1, cardsAdded: 3 });
+  });
+
+  it('does not combine a line with a place and one with none', () => {
+    const { summary } = reconcileImport(
+      [card(2, 'a', 1, undefined, 'binder'), card(3, 'a', 1)],
+      'add',
+      owned([]),
+    );
+    expect(summary).toMatchObject({ new: 2, combined: 0 });
+  });
+
+  it('finds what is owned in the line’s own place, and nowhere else', () => {
+    const { lines } = reconcileImport(
+      [card(2, 'a', 2, undefined, 'binder'), card(3, 'a', 2, undefined, 'box')],
+      'add',
+      owned([['a', 5]], 'binder'),
+    );
+    expect(lines[0]).toMatchObject({ status: 'merge', lotId: 'lot-a', lotQuantityBefore: 5 });
+    expect(lines[1]).toMatchObject({ status: 'new', lotId: null, lotQuantityBefore: 0 });
+  });
+
+  it('sets each place to what the file says of it', () => {
+    const existing = new Map([...owned([['a', 4]], 'binder'), ...owned([['a', 1]], 'box')]);
+    const { lines, summary } = reconcileImport(
+      [card(2, 'a', 4, undefined, 'binder'), card(3, 'a', 3, undefined, 'box')],
+      'set',
+      existing,
+    );
+    expect(lines.map((line) => [line.status, line.delta])).toEqual([
+      ['merge', 0],
+      ['merge', 2],
+    ]);
+    expect(summary).toMatchObject({ unchanged: 1, merge: 1, cardsAdded: 2, lotsChanged: 1 });
   });
 });

@@ -500,13 +500,13 @@ describe('import API', () => {
         format: 'manabox',
         summary: {
           lines: 40,
-          new: 35,
+          new: 36,
           merge: 0,
-          combined: 2,
+          combined: 1,
           needsPrinting: 0,
           problem: 3,
           delta: 65,
-          lotsChanged: 35,
+          lotsChanged: 36,
           collectionBefore: 0,
           collectionAfter: 65,
         },
@@ -529,9 +529,10 @@ describe('import API', () => {
         [6, 'soa', 'nonfoil', 'NM', 'ja'],
         [22, 'all', 'nonfoil', 'NM', 'en'],
       ]);
-      // The copy in the trade binder is the same card as line 2.
-      expect(force.at(-1)).toMatchObject({ combinedInto: 2, delta: 0 });
-      expect(force[0]).toMatchObject({ effectiveQuantity: 3, delta: 3 });
+      // The copy in the trade binder is the same card as line 2 in another
+      // binder: a lot of its own, not more of line 2's.
+      expect(force.at(-1)).toMatchObject({ status: 'new', combinedInto: null, delta: 1 });
+      expect(force[0]).toMatchObject({ effectiveQuantity: 2, delta: 2 });
     });
 
     it('reads names with commas, accents and two faces', async () => {
@@ -561,7 +562,7 @@ describe('import API', () => {
     it('reconciles: a fixed line joins the import', async () => {
       const fixed = await api.fix(first.id, 39, { finish: 'nonfoil' });
       expect(fixed.row).toMatchObject({ status: 'new', condition: 'NM', delta: 1 });
-      expect(fixed.import.summary).toMatchObject({ new: 36, problem: 2, delta: 66 });
+      expect(fixed.import.summary).toMatchObject({ new: 37, problem: 2, delta: 66 });
     });
 
     it('commits: the collection grows by exactly the previewed amount', async () => {
@@ -573,7 +574,7 @@ describe('import API', () => {
       });
       const collection = await api.collection('limit=200');
       expect(collection.collection).toMatchObject({ cards: 66, distinctCards: 23, printings: 35 });
-      expect(collection.cards.find((card) => card.name === 'Force of Will')?.lots).toHaveLength(5);
+      expect(collection.cards.find((card) => card.name === 'Force of Will')?.lots).toHaveLength(6);
       expect(await unbalancedLots(userId)).toBe(0);
     });
 
@@ -583,8 +584,8 @@ describe('import API', () => {
       expect(again.summary).toMatchObject({
         new: 0,
         merge: 0,
-        unchanged: 35,
-        combined: 2,
+        unchanged: 36,
+        combined: 1,
         problem: 3,
         delta: 0,
         lotsChanged: 0,
@@ -601,7 +602,7 @@ describe('import API', () => {
       // Line endings changed on the way: still the same file.
       const again = await api.preview({ text: file.replace(/\n/g, '\r\n') });
       expect(again.duplicateOf).toMatchObject({ id: first.id, number: 1 });
-      expect(again.summary).toMatchObject({ new: 0, merge: 35, delta: 65 });
+      expect(again.summary).toMatchObject({ new: 0, merge: 36, delta: 65 });
 
       const error = await api.fails('POST', `/imports/${again.id}/commit`, {}, 409);
       expect(error).toMatchObject({
@@ -636,7 +637,7 @@ describe('import API', () => {
       const again = await api.preview({ text: file });
       // The undone import is not a duplicate: its cards are gone.
       expect(again.duplicateOf).toBeNull();
-      expect(again.summary).toMatchObject({ new: 35, merge: 0, delta: 65, collectionAfter: 65 });
+      expect(again.summary).toMatchObject({ new: 36, merge: 0, delta: 65, collectionAfter: 65 });
       const committed = await api.commit(again.id);
       expect(committed.number).toBe(2);
       expect((await api.collection()).collection.cards).toBe(65);
@@ -1329,6 +1330,346 @@ describe('import API', () => {
         name: 'x'.repeat(70_000),
       });
       expect(response.statusCode).toBe(413);
+    });
+  });
+
+  // -------------------------------------------------------------------------
+  // Where the file says the cards are
+  // -------------------------------------------------------------------------
+  describe('a file that names the location of its cards', () => {
+    const HEADER =
+      'Binder Name,Binder Type,Name,Set code,Collector number,Foil,Quantity,Condition,Language';
+    const row = (binder: string, name: string, set: string, number: string, quantity = 1) =>
+      `${binder},binder,${name},${set},${number},normal,${quantity},near_mint,en`;
+    const csv = (...lines: string[]) => [HEADER, ...lines].join('\n');
+    const inLocations = async (api: Api) =>
+      Object.fromEntries(
+        (await api.locations()).map((location) => [location.name, location.cards] as const),
+      );
+
+    it('puts each line in the location it names, making the ones that do not exist', async () => {
+      const { api } = await account();
+      const preview = await api.preview({
+        text: csv(
+          row('Legacy staples', 'Force of Will', 'ALL', '28', 2),
+          row('Trade binder', 'Force of Will', 'EMA', '49'),
+          row('Bulk box', 'Null Rod', 'WTH', '154', 3),
+          ',,Stony Silence,MM3,25,normal,1,near_mint,en',
+        ),
+      });
+      expect(preview.locations.toCreate).toEqual(['Legacy staples', 'Trade binder', 'Bulk box']);
+      const rows = byLine(await api.rows(preview.id));
+      expect(rows.get(2)?.destination).toEqual({
+        id: null,
+        name: 'Legacy staples',
+        fromFile: true,
+        willCreate: true,
+      });
+      // A line with no location follows the import's own choice: nowhere here.
+      expect(rows.get(5)?.destination).toEqual({
+        id: null,
+        name: null,
+        fromFile: false,
+        willCreate: false,
+      });
+      expect(rows.get(2)?.file.location).toBe('Legacy staples');
+      // Previewing makes nothing.
+      expect(await api.locations()).toEqual([]);
+
+      const committed = await api.commit(preview.id);
+      expect(committed.locations.created.map((location) => location.name)).toEqual([
+        'Legacy staples',
+        'Trade binder',
+        'Bulk box',
+      ]);
+      expect(await inLocations(api)).toEqual({
+        'Legacy staples': 2,
+        'Trade binder': 1,
+        'Bulk box': 3,
+      });
+      const locations = await api.locations();
+      expect(locations.every((location) => location.kind === 'binder')).toBe(true);
+      const lots = (await api.collection('group=printing')).lots;
+      expect(lots.find((lot) => lot.printing.name === 'Stony Silence')?.location).toBeNull();
+      expect(lots.find((lot) => lot.printing.name === 'Null Rod')?.location?.name).toBe('Bulk box');
+    });
+
+    it('keeps two lines of the same card in different binders as separate lots', async () => {
+      const { api, id } = await account();
+      const preview = await api.preview({
+        text: csv(
+          row('Legacy staples', 'Force of Will', 'ALL', '28', 2),
+          row('Trade binder', 'Force of Will', 'ALL', '28', 1),
+          row('Legacy staples', 'Force of Will', 'ALL', '28', 1),
+        ),
+      });
+      expect(preview.summary).toMatchObject({ new: 2, combined: 1, cardsAdded: 4, lotsChanged: 2 });
+      const rows = byLine(await api.rows(preview.id));
+      expect(rows.get(2)).toMatchObject({ effectiveQuantity: 3, combinedInto: null });
+      expect(rows.get(3)).toMatchObject({ effectiveQuantity: 1, combinedInto: null });
+      // The third line is the first one's, counted there: same card, same binder.
+      expect(rows.get(4)).toMatchObject({ combinedInto: 2 });
+      await api.commit(preview.id);
+      const lots = (await api.collection('group=printing')).lots;
+      expect(lots.map((lot) => [lot.location?.name, lot.quantity]).sort()).toEqual([
+        ['Legacy staples', 3],
+        ['Trade binder', 1],
+      ]);
+      expect(await unbalancedLots(id)).toBe(0);
+    });
+
+    it('reuses a location of that name, ignoring case and the spaces around it', async () => {
+      const { api } = await account();
+      const existing = await api.addLocation('Trade Binder');
+      const preview = await api.preview({
+        text: csv(
+          row('  trade binder ', 'Null Rod', 'WTH', '154', 2),
+          row('TRADE BINDER', 'Stony Silence', 'MM3', '25'),
+          row('Other box', 'Force of Will', 'ALL', '28'),
+        ),
+      });
+      expect(preview.locations.toCreate).toEqual(['Other box']);
+      const rows = byLine(await api.rows(preview.id));
+      expect(rows.get(2)?.destination).toEqual({
+        id: existing.id,
+        name: 'Trade Binder',
+        fromFile: true,
+        willCreate: false,
+      });
+      const committed = await api.commit(preview.id);
+      expect(committed.locations.created.map((location) => location.name)).toEqual(['Other box']);
+      const locations = await api.locations();
+      expect(locations.map((location) => location.name).sort()).toEqual([
+        'Other box',
+        'Trade Binder',
+      ]);
+      expect(locations.find((location) => location.id === existing.id)?.cards).toBe(3);
+    });
+
+    it('makes one location of names that differ only in case', async () => {
+      const { api } = await account();
+      const preview = await api.preview({
+        text: csv(
+          row('Bulk box', 'Null Rod', 'WTH', '154'),
+          row('bulk BOX', 'Stony Silence', 'MM3', '25'),
+        ),
+      });
+      expect(preview.locations.toCreate).toEqual(['Bulk box']);
+      await api.commit(preview.id);
+      expect(await api.locations()).toHaveLength(1);
+    });
+
+    it('merges into what is already held in that location, and only there', async () => {
+      const { api } = await account();
+      const binder = await api.addLocation('Legacy staples');
+      await api.add({
+        printingId: printing('Force of Will', 'all', '28'),
+        finish: 'nonfoil',
+        condition: 'NM',
+        locationId: binder.id,
+        quantity: 4,
+      });
+      await api.add({
+        printingId: printing('Force of Will', 'all', '28'),
+        finish: 'nonfoil',
+        condition: 'NM',
+        quantity: 1,
+      });
+      const preview = await api.preview({
+        text: csv(row('Legacy staples', 'Force of Will', 'ALL', '28', 2)),
+      });
+      const [only] = await api.rows(preview.id);
+      expect(only).toMatchObject({ status: 'merge', owned: 4, delta: 2 });
+      await api.commit(preview.id);
+      expect((await inLocations(api))['Legacy staples']).toBe(6);
+      expect((await api.collection()).collection.cards).toBe(7);
+    });
+
+    it('lets "put cards in" decide for lines the file leaves blank', async () => {
+      const { api } = await account();
+      const unsorted = await api.addLocation('Unsorted');
+      const preview = await api.preview({
+        text: csv(row('Bulk box', 'Null Rod', 'WTH', '154'), row('', 'Stony Silence', 'MM3', '25')),
+        locationId: unsorted.id,
+      });
+      const rows = byLine(await api.rows(preview.id));
+      expect(rows.get(3)?.destination).toEqual({
+        id: unsorted.id,
+        name: 'Unsorted',
+        fromFile: false,
+        willCreate: false,
+      });
+      await api.commit(preview.id);
+      expect(await inLocations(api)).toEqual({ Unsorted: 1, 'Bulk box': 1 });
+    });
+
+    it('is recognised as a duplicate when the same file is previewed again', async () => {
+      const { api } = await account();
+      const text = csv(
+        row('Legacy staples', 'Force of Will', 'ALL', '28', 2),
+        row('Bulk box', 'Null Rod', 'WTH', '154'),
+      );
+      const first = await api.commit((await api.preview({ text })).id);
+      const again = await api.preview({ text });
+      expect(again.duplicateOf).toMatchObject({ id: first.id });
+      // The locations exist now: nothing is left to create, and the cards are merged.
+      expect(again.locations.toCreate).toEqual([]);
+      expect(again.summary).toMatchObject({ new: 0, merge: 2 });
+      const error = await api.fails('POST', `/imports/${again.id}/commit`, {}, 409);
+      expect(error.code).toBe('duplicate_import');
+    });
+
+    it('sets quantities location by location, and a repeat of the file changes nothing', async () => {
+      const { api } = await account();
+      const text = csv(
+        row('Legacy staples', 'Force of Will', 'ALL', '28', 2),
+        row('Trade binder', 'Force of Will', 'ALL', '28', 1),
+      );
+      const first = await api.preview({ text, mode: 'set' });
+      expect(first.locations.toCreate).toEqual(['Legacy staples', 'Trade binder']);
+      expect(first.summary).toMatchObject({ new: 2, delta: 3 });
+      await api.commit(first.id);
+
+      const repeat = await api.preview({ text, mode: 'set' });
+      expect(repeat.summary).toMatchObject({ unchanged: 2, delta: 0, lotsChanged: 0 });
+      expect(repeat.locations.toCreate).toEqual([]);
+      const nothing = await api.fails('POST', `/imports/${repeat.id}/commit`, {}, 409);
+      expect(nothing.code).toBe('nothing_to_import');
+
+      // A changed file sets each binder to what the file now says of it.
+      const changed = await api.preview({
+        text: csv(
+          row('Legacy staples', 'Force of Will', 'ALL', '28', 1),
+          row('Trade binder', 'Force of Will', 'ALL', '28', 4),
+        ),
+        mode: 'set',
+      });
+      expect(changed.summary).toMatchObject({ merge: 2, cardsAdded: 3, cardsRemoved: 1, delta: 2 });
+      await api.commit(changed.id);
+      expect(await inLocations(api)).toEqual({ 'Legacy staples': 1, 'Trade binder': 4 });
+    });
+
+    it('never makes or finds a location of another account', async () => {
+      const mine = await account();
+      const theirs = await account();
+      const theirBinder = await theirs.api.addLocation('Legacy staples');
+      await theirs.api.add({
+        printingId: printing('Null Rod', 'wth', '154'),
+        finish: 'nonfoil',
+        condition: 'NM',
+        locationId: theirBinder.id,
+        quantity: 2,
+      });
+
+      const preview = await mine.api.preview({
+        text: csv(row('Legacy staples', 'Force of Will', 'ALL', '28')),
+      });
+      // The name exists for someone else, so for this account it is to be made.
+      expect(preview.locations.toCreate).toEqual(['Legacy staples']);
+      const [line] = await mine.api.rows(preview.id);
+      expect(line?.destination).toMatchObject({ id: null, willCreate: true });
+      await mine.api.commit(preview.id);
+
+      const myBinder = (await mine.api.locations()).find((l) => l.name === 'Legacy staples');
+      expect(myBinder?.id).not.toBe(theirBinder.id);
+      expect(myBinder?.cards).toBe(1);
+      expect((await theirs.api.locations()).find((l) => l.id === theirBinder.id)?.cards).toBe(2);
+      expect(await theirs.api.locations()).toHaveLength(1);
+    });
+
+    it('notices at commit that a location it meant to reuse was removed', async () => {
+      const { api } = await account();
+      const binder = await api.addLocation('Legacy staples');
+      const preview = await api.preview({
+        text: csv(row('Legacy staples', 'Force of Will', 'ALL', '28')),
+      });
+      expect(preview.locations.toCreate).toEqual([]);
+      await api.call('DELETE', `/locations/${binder.id}`, undefined, 204);
+      const error = await api.fails('POST', `/imports/${preview.id}/commit`, {}, 409);
+      expect(error.code).toBe('preview_changed');
+      expect((await api.collection()).collection.cards).toBe(0);
+      const refreshed = await api.import(preview.id);
+      expect(refreshed.locations.toCreate).toEqual(['Legacy staples']);
+      await api.commit(refreshed.id);
+      expect(await inLocations(api)).toEqual({ 'Legacy staples': 1 });
+    });
+
+    it('on undo removes the locations it made, if they are then empty', async () => {
+      const { api, id } = await account();
+      const keep = await api.addLocation('Kept');
+      const committed = await api.commit(
+        (
+          await api.preview({
+            text: csv(
+              row('Legacy staples', 'Force of Will', 'ALL', '28'),
+              row('Bulk box', 'Null Rod', 'WTH', '154', 2),
+              row('Kept', 'Stony Silence', 'MM3', '25'),
+            ),
+          })
+        ).id,
+      );
+      expect(committed.locations.created.map((l) => l.name)).toEqual([
+        'Legacy staples',
+        'Bulk box',
+      ]);
+      const undone = await api.undo(committed.id);
+      expect(undone.locations.removed.sort()).toEqual(['Bulk box', 'Legacy staples']);
+      // A location that was there before stays, empty.
+      expect(await api.locations()).toMatchObject([{ id: keep.id, cards: 0 }]);
+      expect((await api.collection()).collection.cards).toBe(0);
+      expect(await unbalancedLots(id)).toBe(0);
+    });
+
+    it('on undo keeps a location it made when something else is in it now', async () => {
+      const { api } = await account();
+      const committed = await api.commit(
+        (
+          await api.preview({
+            text: csv(
+              row('Legacy staples', 'Force of Will', 'ALL', '28'),
+              row('Bulk box', 'Null Rod', 'WTH', '154'),
+            ),
+          })
+        ).id,
+      );
+      const staples = committed.locations.created.find((l) => l.name === 'Legacy staples');
+      await api.add({
+        printingId: printing('Stony Silence', 'mm3', '25'),
+        finish: 'nonfoil',
+        condition: 'NM',
+        locationId: staples?.id,
+        quantity: 1,
+      });
+      const undone = await api.undo(committed.id);
+      expect(undone.locations.removed).toEqual(['Bulk box']);
+      expect(await inLocations(api)).toEqual({ 'Legacy staples': 1 });
+    });
+
+    it('treats a Moxfield export and a card list as having no locations', async () => {
+      const { api } = await account();
+      const moxfield = await api.preview({ text: await importFixture('moxfield-collection.csv') });
+      expect(moxfield.locations.toCreate).toEqual([]);
+      const list = await api.preview({ text: '2 Null Rod (WTH) 154' });
+      expect(list.locations.toCreate).toEqual([]);
+      expect((await api.rows(list.id))[0]?.destination).toMatchObject({
+        name: null,
+        fromFile: false,
+      });
+    });
+
+    it('makes no location for a line that is skipped', async () => {
+      const { api } = await account();
+      const preview = await api.preview({
+        text: csv(
+          row('Ghost binder', 'Brainstorm', 'MMQ', '61'),
+          row('Real binder', 'Null Rod', 'WTH', '154'),
+        ),
+      });
+      expect(preview.locations.toCreate).toEqual(['Real binder']);
+      const rows = byLine(await api.rows(preview.id));
+      expect(rows.get(2)?.destination).toBeNull();
+      await api.commit(preview.id);
+      expect((await api.locations()).map((l) => l.name)).toEqual(['Real binder']);
     });
   });
 

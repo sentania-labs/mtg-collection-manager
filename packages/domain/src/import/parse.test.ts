@@ -1,6 +1,12 @@
 import { describe, expect, it } from 'vitest';
 import { parseCsv } from './csv.js';
-import { MAX_IMPORT_LINES, parseImport, type ParsedLine } from './parse.js';
+import {
+  foldLocationName,
+  LOCATION_NAME_MAX,
+  MAX_IMPORT_LINES,
+  parseImport,
+  type ParsedLine,
+} from './parse.js';
 
 const MANABOX_HEADER =
   'Binder Name,Binder Type,Name,Set code,Set name,Collector number,Foil,Rarity,Quantity,ManaBox ID,Scryfall ID,Purchase price,Misprint,Altered,Signed,Condition,Language,Proxy,Purchase price currency,Added';
@@ -112,12 +118,37 @@ describe('ManaBox CSV', () => {
 
   it('keeps the columns nothing reads yet, by their heading', () => {
     const [, second] = lines(file);
-    expect(second?.extra).toMatchObject({
-      'Binder Name': 'Legacy',
-      'Binder Type': 'binder',
-      Altered: 'true',
-      'Purchase price': '7.05',
-    });
+    expect(second?.extra).toMatchObject({ Altered: 'true', 'Purchase price': '7.05' });
+    // The binder is read, so it is not left over.
+    expect(second?.extra).not.toHaveProperty('Binder Name');
+  });
+
+  it('reads the binder a card is in as its location', () => {
+    expect(lines(file).map((line) => [line.location, line.locationType])).toEqual([
+      ['Legacy', 'binder'],
+      ['Legacy', 'binder'],
+    ]);
+  });
+
+  it('trims the binder name, and leaves a blank one as no location', () => {
+    const padded = [
+      MANABOX_HEADER,
+      '  Trade binder  ,binder,Null Rod,WTH,W,154,normal,rare,1,1,,,,,,,,,,',
+      '   ,binder,Sol Ring,C21,C,263,normal,rare,1,2,,,,,,,,,,',
+      ',,Mana Crypt,EMA,E,225,normal,mythic,1,3,,,,,,,,,,',
+    ].join('\n');
+    expect(lines(padded).map((line) => line.location)).toEqual(['Trade binder', '', '']);
+  });
+
+  it('cuts a binder name to the longest a location may have', () => {
+    const long = `${'x'.repeat(100)} y`;
+    const file = `${MANABOX_HEADER}\n${long},binder,Null Rod,WTH,W,154,normal,rare,1,1,,,,,,,,,,`;
+    expect(lines(file)[0]?.location).toBe('x'.repeat(LOCATION_NAME_MAX));
+  });
+
+  it('has no location when the export has no binder column', () => {
+    const older = 'Quantity,Name,Set code,Collector number\n3,Null Rod,WTH,154';
+    expect(lines(older)[0]).toMatchObject({ location: '', locationType: '' });
   });
 
   it('reads the older and shorter headings too, in any order', () => {
@@ -181,9 +212,24 @@ describe('Moxfield CSV', () => {
       extra: { Tags: 'cube,edh', Alter: 'True', 'Tradelist Count': '0' },
     });
   });
+
+  it('names no location: its tags are labels, not places', () => {
+    expect(lines(file).map((line) => line.location)).toEqual(['', '']);
+  });
+});
+
+describe('foldLocationName', () => {
+  it('ignores case and the white space around a name', () => {
+    expect(foldLocationName('  Legacy Staples ')).toBe(foldLocationName('legacy staples'));
+    expect(foldLocationName('Trade binder')).not.toBe(foldLocationName('Trade  binder'));
+  });
 });
 
 describe('card list', () => {
+  it('names no location', () => {
+    expect(lines('4 Brainstorm').map((line) => line.location)).toEqual(['']);
+  });
+
   it('reads a quantity and a name, with or without a printing', () => {
     expect(lines('4 Brainstorm\n4x Ponder\n2 Force of Will (EMA) 49\n1 Null Rod (WTH)')).toEqual([
       expect.objectContaining({ lineNo: 1, quantity: '4', name: 'Brainstorm', setCode: '' }),
