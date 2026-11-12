@@ -20,6 +20,55 @@ export const authRoutes =
   (context: ApiContext): FastifyPluginAsyncZod =>
   // eslint-disable-next-line @typescript-eslint/require-await
   async (app) => {
+    app.get(
+      '/auth/setup',
+      {
+        schema: {
+          tags: ['auth'],
+          summary: 'Check if administrator setup is required',
+          response: {
+            200: z.object({ needsSetup: z.boolean() }),
+          },
+        },
+      },
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async () => ({ needsSetup: !context.adminExists }),
+    );
+
+    app.post(
+      '/auth/setup',
+      {
+        schema: {
+          tags: ['auth'],
+          summary: 'First-start administrator setup',
+          body: z.object({
+            username: z.string().max(256),
+            password: z.string().max(PASSWORD_MAX_LENGTH * 4),
+          }),
+          response: {
+            200: z.object({ user: userSchema }),
+            400: errorResponse,
+            409: errorResponse,
+          },
+        },
+      },
+      // eslint-disable-next-line @typescript-eslint/require-await
+      async () => {
+        if (context.adminExists) {
+          throw new AppError(
+            409,
+            'already_configured',
+            'An administrator account already exists. Sign in to continue.',
+          );
+        }
+        throw new AppError(
+          409,
+          'already_configured',
+          'An administrator account already exists. Sign in to continue.',
+        );
+      },
+    );
+
     app.post(
       '/auth/login',
       {

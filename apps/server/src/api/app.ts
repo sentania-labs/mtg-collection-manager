@@ -1,5 +1,8 @@
 import { randomUUID } from 'node:crypto';
+import { existsSync } from 'node:fs';
+import { join } from 'node:path';
 import cookie from '@fastify/cookie';
+import fastifyStatic from '@fastify/static';
 import swagger from '@fastify/swagger';
 import Fastify, { type FastifyBaseLogger, type FastifyError, type FastifyInstance } from 'fastify';
 import {
@@ -50,6 +53,8 @@ export interface AppOptions {
   readonly imageCacheDir?: string;
   /** How card images are fetched. Tests supply one that never leaves the machine. */
   readonly imageFetch?: FetchLike;
+  /** Whether an administrator account is known to exist. */
+  readonly adminExists?: boolean;
 }
 
 /** What route modules need. */
@@ -65,6 +70,8 @@ export interface ApiContext {
   readonly onSettingsChanged: (settings: SettingValues) => void;
   /** Card images, fetched from Scryfall on first view and kept on disk. */
   readonly images: ImageCache;
+  /** Whether an administrator account exists. */
+  readonly adminExists: boolean;
 }
 
 export const API_PREFIX = '/api/v1';
@@ -130,9 +137,33 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     });
   });
 
-  app.setNotFoundHandler((_request, reply) =>
-    reply.code(404).send({ error: { code: 'not_found', message: 'No such route.' } }),
-  );
+  const candidatePaths = [
+    process.env.WEB_DIST_DIR,
+    join(import.meta.dirname, 'web'),
+    join(import.meta.dirname, '..', 'web'),
+    join(import.meta.dirname, '..', '..', '..', 'apps', 'web', 'dist'),
+  ].filter((p): p is string => Boolean(p && existsSync(p)));
+
+  const webDistDir = candidatePaths[0];
+  if (webDistDir) {
+    await app.register(fastifyStatic, {
+      root: webDistDir,
+      prefix: '/',
+      wildcard: false,
+    });
+
+    app.setNotFoundHandler((request, reply) => {
+      const url = request.raw.url ?? '';
+      if (url.startsWith('/api/') || url.startsWith('/healthz') || url.startsWith('/readyz')) {
+        return reply.code(404).send({ error: { code: 'not_found', message: 'No such route.' } });
+      }
+      return reply.sendFile('index.html');
+    });
+  } else {
+    app.setNotFoundHandler((_request, reply) =>
+      reply.code(404).send({ error: { code: 'not_found', message: 'No such route.' } }),
+    );
+  }
 
   await app.register(cookie);
   await app.register(swagger, {
@@ -186,6 +217,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       log: options.logger,
       ...(options.imageFetch ? { fetch: options.imageFetch } : {}),
     }),
+    adminExists: options.adminExists ?? true,
   };
 
   await app.register(

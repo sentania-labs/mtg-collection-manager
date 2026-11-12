@@ -30,7 +30,7 @@ TypeScript end to end.
 | Database | PostgreSQL 16 or later, with row-level security. Kysely for typed queries |
 | Migrations | Plain SQL files run by a small migrator in this repository |
 | Jobs | pg-boss, a queue that lives in PostgreSQL. No Redis |
-| Web | React and Vite, when the interface work starts |
+| Web | React and Vite, in `apps/web` |
 | Auth | Server-side sessions in PostgreSQL, argon2id password hashes, SameSite cookies |
 | Tests | Vitest against a real PostgreSQL |
 | Packaging | One container image, run by both Compose and the Helm chart. pnpm workspace |
@@ -38,6 +38,8 @@ TypeScript end to end.
 The repository is a pnpm workspace:
 
 - `packages/domain`: rules with no I/O, shared by server and (later) web.
+- `apps/web`: the browser interface, built with Vite and served by the server
+  from the same image.
 - `apps/server`: the API server. A modular monolith; each module owns its
   tables.
 
@@ -64,10 +66,10 @@ for a separate worker without touching the schema.
 ## Consequences
 
 - Node.js and PostgreSQL are the only runtime dependencies.
-- pg-boss and React are chosen but not yet installed. Each arrives with the
-  first work that needs it: pg-boss with the first background job (card data
-  sync), React with the interface after the mockup is approved. Nothing is
-  added to the image before it is used.
+- pg-boss and React each arrived with the first work that needed it: pg-boss
+  with the first background job (card data sync), React with the web shell
+  after the mockup was approved. Nothing is added to the image before it is
+  used.
 - Scryfall's data terms forbid putting card data behind a paywall. That is a
   constraint on any future hosted version of Arcana, recorded here so it is
   not rediscovered late.

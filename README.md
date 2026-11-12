@@ -28,24 +28,26 @@ Collection and deck management for independent users, aiming at Moxfield breadth
 
 ## Application
 
-The application is being built behind the prototype, backend first. No application screen is built until the mockup is approved.
+The application is being built behind the prototype, backend first. The mockup is approved and the interface is under way.
 
 - [Implementation status](./docs/STATUS.md): what exists today, on one page
 - [Roadmap](./docs/ROADMAP.md)
 - [Deploying](./docs/DEPLOYMENT.md): Docker Compose and Helm, the six environment variables, and loading card data
 - Decisions: [ADR 0001, stack](./docs/adr/0001-stack.md) · [ADR 0002, ownership enforcement](./docs/adr/0002-ownership-enforcement.md) · [ADR 0003, card catalog](./docs/adr/0003-card-catalog.md) · [ADR 0004, inventory and import](./docs/adr/0004-inventory-and-import.md)
 
-What exists so far is the foundation (accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs); the card catalog: every Magic printing from Scryfall's bulk data, searchable locally, with legality, prices and cached images, kept current by a background worker; and each account's own inventory: storage locations, lots of cards with a ledger of every change, individually identified copies, a collection to browse and search, and import from ManaBox, Moxfield and plain card lists with a preview, a commit and an undo.
+What exists so far is the foundation (accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs); the card catalog: every Magic printing from Scryfall's bulk data, searchable locally, with legality, prices and cached images, kept current by a background worker; and each account's own inventory: storage locations, lots of cards with a ledger of every change, individually identified copies, a collection to browse and search, and import from ManaBox, Moxfield and plain card lists with a preview, a commit and an undo. The web shell has sign-in and a card search table; the rest of the screens are still to come.
 
 Card data and images are provided by [Scryfall](https://scryfall.com). Arcana is not affiliated with or endorsed by Scryfall. Arcana is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
 
 ### Run it
 
 ```sh
-cp .env.example .env      # fill it in; there are no default passwords
+cp .env.example .env      # set ADMIN_USERNAME and ADMIN_PASSWORD (min 12 chars) for first start
 docker compose up -d --build
 curl http://127.0.0.1:8080/readyz
 ```
+
+On first start, Arcana provisions the initial administrator account automatically from `ADMIN_USERNAME` and `ADMIN_PASSWORD`. Once the administrator exists, those environment variables are no longer read and users sign in directly at `http://127.0.0.1:8080`.
 
 The API is described at `http://127.0.0.1:8080/api/v1/openapi.json`. There are no cards until the first sync; [Deploying](./docs/DEPLOYMENT.md#card-data) says how to start one.
 
@@ -58,6 +60,7 @@ pnpm install
 pnpm run lint
 pnpm run typecheck
 pnpm run test:unit
+pnpm run test:e2e     # browser tests; needs Playwright's Chromium
 ```
 
 Integration tests run against a real PostgreSQL. Point `TEST_DATABASE_URL` at a disposable server, as its superuser; the tests create their own non-superuser role and databases, drop the databases afterwards, and leave the role (`arcana_test_owner`) and the `arcana_app` role the migrations create in place:

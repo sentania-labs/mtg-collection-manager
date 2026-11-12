@@ -6,12 +6,12 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 
 | Milestone | State |
 |---|---|
-| M0 Plan and mockup | Plan approved. Mockup awaiting the owner's approval |
+| M0 Plan and mockup | Done. Plan and mockup approved |
 | M1 Foundation | Done |
 | M2 Card catalog | Done |
 | M3 Inventory and import | Built, in review |
 | M4 Decks and history | Not started |
-| M5 Interface | Blocked on M0 |
+| M5 Interface | Started. Web shell, sign-in and card search are built; see below |
 | M6 Release | Not started |
 
 ## What M1 delivers
@@ -64,7 +64,7 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Upstream changes.** A printing Scryfall withdraws is marked, not deleted,
   and Scryfall's merge and delete notices are recorded against it.
 - **Administration endpoints.** Sync now, sync history, the schedule, the
-  image cache limit, clearing the image cache. No screens yet.
+  image cache limit, clearing the image cache. No admin screens yet.
 - **Commands.** `arcana catalog sync` and `arcana catalog load --file` run a
   sync without the worker, the second from a file on disk.
 
@@ -105,6 +105,19 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Everything the collection and import screens in the mockup need**, from
   the API. ADR 0004 lists it control by control. No screens yet.
 
+## What M5 delivers so far
+
+- **Web shell.** A React and Vite application in `apps/web`, served by the
+  server from the same image, with a top bar, a footer, a compact or
+  comfortable row density setting and an account settings dialog.
+- **Sign-in.** Signs in and out against the existing accounts API.
+- **Card search.** A dense table over the catalog search with expandable
+  rows showing printings, finishes, prices and legality, and paging.
+- **Browser tests.** Playwright specs in `e2e/` run at desktop and phone
+  sizes with accessibility checks, against the Vite dev server with the API
+  stubbed (`pnpm run test:e2e`). They are not part of CI yet.
+- **Not yet built.** Inventory, decks and the admin screens.
+
 ## Configuration
 
 Six environment variables, and no others: `DATABASE_URL`, `APP_SECRET`,
@@ -119,8 +132,8 @@ card data sync schedule and its hour, and the image cache size limit.
 
 ## Known gaps in M1
 
-- **No screens.** The admin interface is endpoints only until the mockup is
-  approved. The API is usable with `curl` or the OpenAPI document.
+- **Admin screens not built.** Administration is endpoints only. The API is
+  usable with `curl` or the OpenAPI document.
 - **No way back in if every administrator password is lost.** Recovery today
   is a manual database update. A command for it is worth adding before the
   first release.
@@ -135,7 +148,7 @@ card data sync schedule and its hour, and the image cache size limit.
 
 ## Known gaps in M2
 
-- **No screens.** Card data administration is endpoints only, like the rest.
+- **Admin screens not built.** Card data administration is endpoints only, like the rest.
 - **The download step has not run against Scryfall.** The real file was
   fetched once by hand and loaded with `arcana catalog load`. A live
   `arcana catalog sync` then read Scryfall's migrations (2,809 of them) and
@@ -173,7 +186,7 @@ card data sync schedule and its hour, and the image cache size limit.
   ADR 0004 were taken against the 27-card sample.
 - **Moving part of a lot** takes two requests: a new quantity, and an add.
 - **"In decks"** on the collection screen waits for decks (M4).
-- **No screens.**
+- **Inventory screens not built.** The collection and import screens in the mockup are still to come.
 
 ## Open product decisions
 

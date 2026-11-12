@@ -11,5 +11,5 @@
       "@arcana/domain": ["./packages/domain/src/index.ts"]
     }
   },
-  "include": ["packages/*/src", "apps/*/src", "apps/*/test", "*.ts", "*.js"]
+  "include": ["packages/*/src", "apps/server/src", "apps/server/test", "*.ts", "*.js", "e2e"]
 }

@@ -77,6 +77,7 @@ async function serve(log: Logger, flags: { host: string; port: number }): Promis
     logger: log,
     trustedProxyHops: config.trustedProxyHops,
     imageCacheDir: config.imageCacheDir,
+    adminExists: true,
   });
 
   let stopping = false;

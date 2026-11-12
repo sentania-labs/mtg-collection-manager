@@ -20,9 +20,9 @@ M3 and M4 are independent and can run in parallel after M2.
 
 ## The gate on interface work
 
-No application screen is built until the owner approves the mockup. That
-includes the admin screens and the web shell. M1 to M4 are backend and
-packaging work chosen so that nothing in them constrains that decision.
+The owner approved the mockup on 2026-11-11, so interface work (M5) has
+started. M1 to M4 are backend and packaging work chosen so that nothing in
+them constrained that decision.
 
 ## Not in the first release
 
