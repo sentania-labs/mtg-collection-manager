@@ -74,6 +74,22 @@ describe('inventory API', () => {
       ]);
     });
 
+    it('keep a location with the locations inside it, even when sibling names start the same', async () => {
+      const other = await account();
+      const box = await other.addLocation('Box');
+      await other.addLocation('Box 2');
+      await other.addLocation('Box-b');
+      await other.addLocation('Aaa', { parentId: box.id });
+      await other.addLocation('Shelf', { parentId: box.id });
+      expect((await other.locations()).map((l) => l.path.join(' / '))).toEqual([
+        'Box',
+        'Box / Aaa',
+        'Box / Shelf',
+        'Box 2',
+        'Box-b',
+      ]);
+    });
+
     it('cannot share a name with a location beside them, whatever the capitals', async () => {
       const error = await api.fails('POST', '/locations', { name: 'bulk BOX' }, 409);
       expect(error.message).toMatch(/already a location with that name/);

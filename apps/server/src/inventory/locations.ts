@@ -85,9 +85,16 @@ export async function listLocations(scope: ActorScope): Promise<LocationView[]> 
       createdAt: row.created_at,
       updatedAt: row.updated_at,
     }))
-    .sort((a, b) =>
-      a.path.join('\u0000').localeCompare(b.path.join('\u0000'), 'en', { sensitivity: 'base' }),
-    );
+    .sort((a, b) => comparePaths(a.path, b.path));
+}
+
+function comparePaths(a: string[], b: string[]): number {
+  const shared = Math.min(a.length, b.length);
+  for (let i = 0; i < shared; i += 1) {
+    const order = a[i]!.localeCompare(b[i]!, 'en', { sensitivity: 'base' });
+    if (order !== 0) return order;
+  }
+  return a.length - b.length;
 }
 
 export async function getLocation(
