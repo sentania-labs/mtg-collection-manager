@@ -1,0 +1,19 @@
+{{- if .Values.imageCache.persistence.enabled }}
+# Card images the server has fetched from Scryfall. Nothing here is precious:
+# a lost image is fetched again the next time it is viewed.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: {{ include "arcana.imageCache.fullname" . }}
+  labels:
+    {{- include "arcana.labels" . | nindent 4 }}
+    app.kubernetes.io/component: server
+spec:
+  accessModes: ["ReadWriteOnce"]
+  {{- with .Values.imageCache.persistence.storageClass }}
+  storageClassName: {{ . | quote }}
+  {{- end }}
+  resources:
+    requests:
+      storage: {{ .Values.imageCache.persistence.size | quote }}
+{{- end }}

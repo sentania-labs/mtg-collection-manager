@@ -3,7 +3,16 @@
   "title": "Arcana chart values",
   "type": "object",
   "additionalProperties": false,
-  "required": ["image", "replicaCount", "secret", "database", "postgresql", "service", "ingress"],
+  "required": [
+    "image",
+    "replicaCount",
+    "secret",
+    "database",
+    "postgresql",
+    "service",
+    "ingress",
+    "imageCache"
+  ],
   "properties": {
     "global": { "type": "object" },
     "image": {
@@ -112,6 +121,31 @@
       }
     },
     "resources": { "type": "object" },
+    "worker": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "resources": { "type": "object" }
+      }
+    },
+    "imageCache": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["persistence", "ephemeralSizeLimit"],
+      "properties": {
+        "persistence": {
+          "type": "object",
+          "additionalProperties": false,
+          "required": ["enabled"],
+          "properties": {
+            "enabled": { "type": "boolean" },
+            "size": { "type": "string", "minLength": 1 },
+            "storageClass": { "type": "string" }
+          }
+        },
+        "ephemeralSizeLimit": { "type": "string", "minLength": 1 }
+      }
+    },
     "podAnnotations": { "type": "object", "additionalProperties": { "type": "string" } },
     "nodeSelector": { "type": "object", "additionalProperties": { "type": "string" } },
     "tolerations": { "type": "array" },

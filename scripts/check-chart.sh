@@ -74,6 +74,41 @@ render --set secret.existingSecret=arcana-credentials --set postgresql.enabled=t
   --set ingress.enabled=true --set ingress.host=arcana.example \
   --set ingress.className=nginx --set ingress.tls.secretName=arcana-tls | conforms
 
+step "image cache kept in a volume"
+persistent_cache=(--set imageCache.persistence.enabled=true --set imageCache.persistence.size=10Gi)
+render "${secrets[@]}" "${external_db[@]}" "${persistent_cache[@]}" | conforms
+render "${secrets[@]}" "${external_db[@]}" "${persistent_cache[@]}" \
+  --show-only templates/deployment.yaml | grep --quiet 'type: Recreate'
+if render "${secrets[@]}" "${external_db[@]}" | grep --quiet '^kind: PersistentVolumeClaim$'; then
+  echo "the chart claimed a volume for the image cache although persistence is off" >&2
+  exit 1
+fi
+
+step "the server always has somewhere to keep card images, at the path the image sets (checked against the built image by smoke:compose)"
+for shape in "" "${persistent_cache[*]}"; do
+  # shellcheck disable=SC2086 # the shape is a list of --set arguments
+  render "${secrets[@]}" "${external_db[@]}" ${shape} --show-only templates/deployment.yaml |
+    grep --quiet --extended-regexp '^ +mountPath: /var/cache/arcana/images$'
+done
+
+step "the worker runs the same image as the server, with only the two variables it needs"
+image_of() {
+  render "${secrets[@]}" "${external_db[@]}" --show-only "templates/$1" |
+    grep --extended-regexp '^ +image: ' | awk '{print $2}'
+}
+if [ "$(image_of worker.yaml)" != "$(image_of deployment.yaml)" ]; then
+  echo "the worker and the server run different images" >&2
+  exit 1
+fi
+render "${secrets[@]}" "${external_db[@]}" --show-only templates/worker.yaml |
+  grep --quiet 'args: \["worker"\]'
+names="$(render "${secrets[@]}" "${external_db[@]}" --show-only templates/worker.yaml |
+  grep --extended-regexp '^ +- name: [A-Z_]+$' | awk '{print $3}' | sort | tr '\n' ' ')"
+if [ "${names}" != "APP_SECRET DATABASE_URL " ]; then
+  echo "unexpected environment variables on the worker: ${names}" >&2
+  exit 1
+fi
+
 step "an existing secret means the chart creates none"
 if render --set secret.existingSecret=arcana-credentials | grep --quiet '^kind: Secret$'; then
   echo "the chart rendered a Secret although secret.existingSecret is set" >&2
@@ -138,5 +173,6 @@ must_fail "password" "${secrets[@]}" --set postgresql.enabled=true \
   --set 'postgresql.password=has/slash'
 must_fail "trustedProxyHops" "${secrets[@]}" "${external_db[@]}" --set ingress.trustedProxyHops=11
 must_fail "additional properties" "${secrets[@]}" "${external_db[@]}" --set nonsense=true
+must_fail "enabled" "${secrets[@]}" "${external_db[@]}" --set imageCache.persistence.enabled=maybe
 
 printf '\nchart checks passed\n'

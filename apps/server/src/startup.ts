@@ -51,6 +51,26 @@ async function connectWhenReady(databaseUrl: string, options: ConnectOptions): P
 }
 
 /**
+ * Applies pending migrations and nothing else: what the worker and the
+ * catalog commands need. They wait for the database the same way the server
+ * does, and take the same lock, so it does not matter which process starts
+ * first. Creating the first administrator stays the server's job.
+ */
+export async function migrateDatabase(
+  config: Pick<Config, 'databaseUrl'>,
+  migrationsDir?: string,
+  options: ConnectOptions = {},
+): Promise<readonly Migration[]> {
+  const migrations = await loadMigrations(migrationsDir);
+  const client = await connectWhenReady(config.databaseUrl, options);
+  try {
+    return await withMigrationLock(client, () => migrateUp(client, migrations));
+  } finally {
+    await client.end();
+  }
+}
+
+/**
  * Brings the database to the state the server needs before it listens:
  * migrations applied, an administrator present. Runs on a short-lived
  * connection as the owning role, under a lock, so replicas starting together

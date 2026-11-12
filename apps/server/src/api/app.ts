@@ -9,6 +9,9 @@ import {
   serializerCompiler,
   validatorCompiler,
 } from 'fastify-type-provider-zod';
+import { ImageCache } from '../catalog/image-cache.js';
+import type { FetchLike } from '../catalog/scryfall-client.js';
+import { DEFAULT_IMAGE_CACHE_DIR } from '../config.js';
 import type { RuntimeDb } from '../db/runtime.js';
 import { readSettings, type SettingValues } from '../identity/settings.js';
 import { SESSION_COOKIE } from '../identity/tokens.js';
@@ -21,9 +24,12 @@ import {
 } from '../platform/failure-throttle.js';
 import { healthRoutes } from '../platform/health.js';
 import type { Logger } from '../platform/logger.js';
+import { USER_AGENT } from '../platform/version.js';
 import { authPlugin } from './auth.js';
+import { adminCatalogRoutes } from './v1/admin.catalog.routes.js';
 import { adminRoutes } from './v1/admin.routes.js';
 import { authRoutes } from './v1/auth.routes.js';
+import { catalogRoutes } from './v1/catalog.routes.js';
 import { meRoutes } from './v1/me.routes.js';
 
 export interface AppOptions {
@@ -37,6 +43,10 @@ export interface AppOptions {
   readonly signInLimits?: SignInLimits;
   /** Starting value of network.trusted_proxy_hops, from TRUSTED_PROXY_HOPS. A stored one wins. */
   readonly trustedProxyHops?: number | undefined;
+  /** Where cached card images are kept, from IMAGE_CACHE_DIR. */
+  readonly imageCacheDir?: string;
+  /** How card images are fetched. Tests supply one that never leaves the machine. */
+  readonly imageFetch?: FetchLike;
 }
 
 /** What route modules need. */
@@ -50,6 +60,8 @@ export interface ApiContext {
   readonly passwordThrottle: FailureThrottle;
   /** Called after an administrator changes a setting, with the new values. */
   readonly onSettingsChanged: (settings: SettingValues) => void;
+  /** Card images, fetched from Scryfall on first view and kept on disk. */
+  readonly images: ImageCache;
 }
 
 export const API_PREFIX = '/api/v1';
@@ -62,6 +74,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   // Typed as Fastify's own logger interface so plugins see the standard instance type.
   const loggerInstance: FastifyBaseLogger = options.logger;
   let trustedProxyHops = 0;
+  let imageCacheMaxBytes = 0;
   const app = Fastify({
     loggerInstance,
     // Forwarded headers are believed only from the nearest trusted_proxy_hops
@@ -142,6 +155,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
   const applySettings = (settings: SettingValues) => {
     app.log.level = settings['log.level'];
     trustedProxyHops = settings['network.trusted_proxy_hops'];
+    imageCacheMaxBytes = settings['catalog.image_cache_max_mb'] * 1024 * 1024;
   };
   const startupSettings: Partial<SettingValues> =
     options.trustedProxyHops === undefined
@@ -162,6 +176,13 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       forgetAfterMs: 15 * 60_000,
     }),
     onSettingsChanged: applySettings,
+    images: new ImageCache({
+      dir: options.imageCacheDir ?? DEFAULT_IMAGE_CACHE_DIR,
+      maxBytes: () => imageCacheMaxBytes,
+      userAgent: USER_AGENT,
+      log: options.logger,
+      ...(options.imageFetch ? { fetch: options.imageFetch } : {}),
+    }),
   };
 
   await app.register(
@@ -171,7 +192,9 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     async (api) => {
       await api.register(authRoutes(context));
       await api.register(meRoutes(context));
+      await api.register(catalogRoutes(context), { prefix: '/catalog' });
       await api.register(adminRoutes(context), { prefix: '/admin' });
+      await api.register(adminCatalogRoutes(context), { prefix: '/admin/catalog' });
       api.get('/openapi.json', { schema: { hide: true } }, () => app.swagger());
     },
     { prefix: API_PREFIX },

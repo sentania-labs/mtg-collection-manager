@@ -3,7 +3,7 @@ import { Writable } from 'node:stream';
 import { pino } from 'pino';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { buildApp } from '../src/api/app.js';
-import type { Config } from '../src/config.js';
+import { DEFAULT_IMAGE_CACHE_DIR, type Config } from '../src/config.js';
 import { RuntimeDb } from '../src/db/runtime.js';
 import { BootstrapError } from '../src/identity/bootstrap.js';
 import { deriveKey } from '../src/identity/tokens.js';
@@ -103,6 +103,8 @@ describe('API surface', () => {
     expect(doc.openapi).toMatch(/^3\.1\./);
     expect(Object.keys(doc.paths).sort()).toEqual([
       '/api/v1/admin/audit-events',
+      '/api/v1/admin/catalog/image-cache',
+      '/api/v1/admin/catalog/syncs',
       '/api/v1/admin/settings',
       '/api/v1/admin/settings/{key}',
       '/api/v1/admin/users',
@@ -110,6 +112,16 @@ describe('API surface', () => {
       '/api/v1/admin/users/{id}/password',
       '/api/v1/auth/login',
       '/api/v1/auth/logout',
+      '/api/v1/catalog/cards',
+      '/api/v1/catalog/cards/{oracleId}',
+      '/api/v1/catalog/cards/{oracleId}/printings',
+      '/api/v1/catalog/formats',
+      '/api/v1/catalog/legality',
+      '/api/v1/catalog/printings',
+      '/api/v1/catalog/printings/{printingId}',
+      '/api/v1/catalog/printings/{printingId}/image',
+      '/api/v1/catalog/sets',
+      '/api/v1/catalog/status',
       '/api/v1/me',
       '/api/v1/me/password',
       '/healthz',
@@ -191,6 +203,7 @@ describe('structured logs', () => {
       adminUsername: 'admin',
       adminPassword: password,
       trustedProxyHops: undefined,
+      imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
     };
     await prepareDatabase(config);
     const db = new RuntimeDb(database.url);
@@ -247,6 +260,7 @@ describe('waiting for the database at startup', () => {
     adminUsername: 'admin',
     adminPassword: generatePassword(),
     trustedProxyHops: undefined,
+    imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
   });
 
   it('keeps trying while the database is not accepting connections, then gives up', async () => {
@@ -307,6 +321,7 @@ describe('first-start administrator', () => {
       adminUsername: undefined,
       adminPassword: undefined,
       trustedProxyHops: undefined,
+      imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
     };
     await expect(prepareDatabase(config)).rejects.toThrow(BootstrapError);
     await expect(prepareDatabase({ ...config, adminUsername: 'admin' })).rejects.toThrow(
@@ -322,6 +337,7 @@ describe('first-start administrator', () => {
       adminUsername: 'admin',
       adminPassword: 'too-short',
       trustedProxyHops: undefined,
+      imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
     };
     const failure = await prepareDatabase(config).catch((error: unknown) => error);
     expect(failure).toBeInstanceOf(BootstrapError);
@@ -342,6 +358,7 @@ describe('first-start administrator', () => {
       adminUsername: 'Owner',
       adminPassword: password,
       trustedProxyHops: undefined,
+      imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
     };
     const prepared = await prepareDatabase(config);
     expect(prepared.bootstrap).toMatchObject({ outcome: 'created', username: 'owner' });
@@ -371,6 +388,7 @@ describe('first-start administrator', () => {
       adminUsername: 'someone-else',
       adminPassword: generatePassword(),
       trustedProxyHops: undefined,
+      imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
     });
     expect(prepared.bootstrap).toEqual({ outcome: 'exists', credentialsIgnored: true });
     expect((await admins()).rows).toEqual([{ username: 'owner' }]);
@@ -383,6 +401,7 @@ describe('first-start administrator', () => {
       adminUsername: undefined,
       adminPassword: undefined,
       trustedProxyHops: undefined,
+      imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
     });
     expect(prepared.bootstrap).toEqual({ outcome: 'exists', credentialsIgnored: false });
   });
@@ -395,6 +414,7 @@ describe('first-start administrator', () => {
       adminUsername: 'admin',
       adminPassword: generatePassword(),
       trustedProxyHops: undefined,
+      imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
     };
     const results = await Promise.all([prepareDatabase(config), prepareDatabase(config)]);
     expect(results.map((r) => r.bootstrap.outcome).sort()).toEqual(['created', 'exists']);

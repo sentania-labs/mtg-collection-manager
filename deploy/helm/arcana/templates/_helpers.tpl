@@ -29,6 +29,20 @@ app.kubernetes.io/instance: {{ .Release.Name }}
 app.kubernetes.io/component: server
 {{- end }}
 
+{{- define "arcana.worker.fullname" -}}
+{{- printf "%s-worker" (include "arcana.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
+{{- define "arcana.worker.selectorLabels" -}}
+app.kubernetes.io/name: {{ include "arcana.name" . }}
+app.kubernetes.io/instance: {{ .Release.Name }}
+app.kubernetes.io/component: worker
+{{- end }}
+
+{{- define "arcana.imageCache.fullname" -}}
+{{- printf "%s-images" (include "arcana.fullname" .) | trunc 63 | trimSuffix "-" }}
+{{- end }}
+
 {{- define "arcana.postgresql.fullname" -}}
 {{- printf "%s-postgresql" (include "arcana.fullname" .) | trunc 63 | trimSuffix "-" }}
 {{- end }}

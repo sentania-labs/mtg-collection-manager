@@ -2,6 +2,10 @@
 
 One container image, and PostgreSQL 16 or later. Nothing else.
 
+The image runs as two processes: the server, which answers requests, and the
+worker, which keeps card data in step with Scryfall. Both the Compose file
+and the chart start both.
+
 Images are not published yet; that comes with the first release. Until then
 the Compose file builds the image from this repository.
 
@@ -17,10 +21,12 @@ these, and says which one is missing.
 | `ADMIN_USERNAME` | The first administrator. Read once, on the first start |
 | `ADMIN_PASSWORD` | At least 12 characters. Read once, on the first start |
 | `TRUSTED_PROXY_HOPS` | Optional. How many reverse proxies are in front, `0` to `10`. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
+| `IMAGE_CACHE_DIR` | Where card images are kept. Set in the image to `/var/cache/arcana/images`, where the Compose file and the chart mount a volume. You only set it yourself when running from source or from your own manifests |
 
-These five are the only environment variables the server reads. Once an
+These six are the only environment variables Arcana reads. Once an
 administrator exists, `ADMIN_USERNAME` and `ADMIN_PASSWORD` are never read
-again and can be removed.
+again and can be removed. The worker needs only `DATABASE_URL` and
+`APP_SECRET`.
 
 Everything else is a setting an administrator changes while the server runs,
 through `GET` and `PUT /api/v1/admin/settings`:
@@ -30,6 +36,9 @@ through `GET` and `PUT /api/v1/admin/settings`:
 | `session.lifetime_hours` | 720 | How long a sign-in lasts |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error` |
 | `network.trusted_proxy_hops` | `0`, or `TRUSTED_PROXY_HOPS` | How many reverse proxies sit in front, `0` to `10`. See below |
+| `catalog.sync_schedule` | `daily` | How often card data is refreshed: `off`, `daily`, or `weekly` (Sundays). See [Card data](#card-data) |
+| `catalog.sync_hour_utc` | `11` | The hour, in UTC, the scheduled refresh runs |
+| `catalog.image_cache_max_mb` | `2048` | How much disk the card image cache may use |
 
 ## Docker Compose
 
@@ -39,9 +48,10 @@ docker compose up -d --build
 curl http://127.0.0.1:8080/readyz
 ```
 
-`.env` is ignored by git. The stack is the server plus its own PostgreSQL with
-a named volume. To use an existing database instead, remove the `db` service
-and set `DATABASE_URL` on `app` directly.
+`.env` is ignored by git. The stack is the server (`app`), the worker, and
+their own PostgreSQL, with one named volume for the database and one for card
+images. To use an existing database instead, remove the `db` service and set
+`DATABASE_URL` on `app` and `worker` directly.
 
 Back up with `docker compose exec db pg_dump --username arcana arcana`. That
 works because `arcana` is the superuser of the bundled server; with your own
@@ -72,11 +82,23 @@ a persistent volume. Set `postgresql.password` (letters and digits), or add
 `DATABASE_URL` pointing at the service the chart names `<fullname>-postgresql`. It has no
 replication and no backups.
 
+The chart runs the worker as a second Deployment from the same image. It
+finds its work in the database. Its one port answers health checks and no
+Service points at it.
+
+Card images are kept in the server's pod by default, so the cache starts empty
+after each restart and fills again as images are viewed. To keep it, set
+`imageCache.persistence.enabled=true`; the chart then claims a volume
+(`imageCache.persistence.size`, 5Gi by default) and replaces the server by
+stopping the old pod first, because the volume attaches to one pod at a time.
+
 `values.yaml` documents every value. An install without the required secrets
 fails with a message naming what is missing.
 
-The chart has been linted, rendered and schema-checked. It has not yet been
-run on a cluster.
+The chart is linted, rendered and schema-checked on every pull request. It
+has been run by hand on a throwaway kind cluster, with the bundled database
+and the image cache in a volume. It has not yet been run on a real cluster
+or behind an ingress.
 
 ## Behind a reverse proxy
 
@@ -164,12 +186,76 @@ many different clients can share it, the delay on that shared count never
 exceeds 30 seconds, trusted proxy or not: guessing through it is still slowed,
 and a flood of addresses cannot hold the administrator out for long.
 
+## Card data
+
+Card data comes from [Scryfall](https://scryfall.com). Arcana downloads
+Scryfall's daily Default Cards file, about 80 MB, and keeps its own copy;
+searching never asks Scryfall anything. Why it works this way, and what
+Scryfall's terms require, is in [ADR 0003](./adr/0003-card-catalog.md).
+
+A new installation has no cards until the first sync. The worker runs one on
+its schedule, daily at 11:00 UTC by default. To load cards straight away, ask
+for a sync as an administrator:
+
+```sh
+curl -b cookies.txt -X POST http://127.0.0.1:8080/api/v1/admin/catalog/syncs
+curl -b cookies.txt http://127.0.0.1:8080/api/v1/admin/catalog/syncs
+```
+
+The first call queues the sync; the worker starts it within a few seconds.
+The second lists runs, newest first, with their status and counts. A full
+load takes a minute or two. A sync that finds Scryfall's file unchanged ends
+as `unchanged` without downloading it; add `-H 'content-type:
+application/json' -d '{"force":true}'` to load it anyway.
+
+The schedule is two settings, `catalog.sync_schedule` and
+`catalog.sync_hour_utc`. The worker picks up a change within a minute.
+
+A sync that fails, because Scryfall is unreachable or asks Arcana to slow
+down, is tried again ten minutes later and once more twenty minutes after
+that. Each attempt is its own entry in the list, marked `retry`.
+
+To check search speed on your own installation once cards are loaded:
+
+```sh
+ARCANA_PASSWORD=... scripts/time-catalog-search.sh http://127.0.0.1:8080 admin
+```
+
+Two commands run a sync without the worker, in the foreground:
+
+```sh
+docker compose run --rm app catalog sync
+docker compose run --rm --volume /path/to/files:/bulk:ro app \
+  catalog load --file /bulk/default-cards-20261111220738.jsonl.gz
+```
+
+The second loads a file you downloaded yourself, for a host that cannot reach
+Scryfall. Use the Default Cards file from
+<https://scryfall.com/docs/api/bulk-data>, as `.jsonl.gz` or `.jsonl`.
+
+### Images
+
+A card image is fetched from Scryfall the first time someone views it and
+kept under `IMAGE_CACHE_DIR`. `catalog.image_cache_max_mb` limits how much is
+kept; past the limit, the images viewed longest ago are removed. The cache is
+safe to delete, and `DELETE /api/v1/admin/catalog/image-cache` does so.
+`GET` on the same address reports how much it holds.
+
+### Credit
+
+Any interface that shows card data must credit Scryfall and carry the notice
+Wizards of the Coast asks of fan projects. `GET /api/v1/catalog/status`
+returns both texts. Scryfall's terms also rule out charging for access to its
+data, which matters if you ever host Arcana for other people.
+
 ## Database role
 
 The role in `DATABASE_URL` runs the migrations and owns the tables. It needs
 to:
 
-- own the database (or have `CREATE` on its `public` schema), and
+- own the database. Besides creating tables, it installs the `pg_trgm`
+  extension, which card search uses, and the worker creates a schema of its
+  own, `pgboss`, for the job queue; and
 - be able to create a role (`CREATEROLE`), because the first migration creates
   `arcana_app`, the unprivileged role every request runs as.
 
@@ -187,6 +273,10 @@ yourself first:
 CREATE ROLE arcana_app NOLOGIN;
 GRANT arcana_app TO arcana WITH SET TRUE, INHERIT FALSE;
 ```
+
+`pg_trgm` ships with PostgreSQL and the owner of a database may install it.
+If your server does not allow that, install it yourself first, as a
+superuser, in Arcana's database: `CREATE EXTENSION pg_trgm;`
 
 Why there are two roles is in [ADR 0002](./adr/0002-ownership-enforcement.md).
 
@@ -238,6 +328,10 @@ event.
 
 Keep `APP_SECRET` with the backup: sessions are keyed with it.
 
+The dump includes the card catalog, about 170 MB of it, and the job queue's
+schema. Neither needs special handling. The image cache is not in the
+database and does not need backing up.
+
 ### Restoring
 
 The dump holds all of Arcana's data. It does not include roles, which belong
@@ -267,6 +361,15 @@ On every start the server takes a lock, applies any pending migrations,
 creates the first administrator if there is none, and then listens on port
 8080. Two instances starting together take turns.
 
+The worker takes the same lock and applies pending migrations too, so it does
+not matter which of the two starts first. It then sets up its job queue,
+applies the card data schedule, and waits for work. It listens on port 8080
+too, but only to answer `GET /healthz` (the process is alive) and
+`GET /readyz` (it has reached the database to look for work in the last
+minute). Nothing needs to reach that port from outside. If the worker is not
+running, the server still works; card data just stops being refreshed, and
+"sync now" requests wait until it is back.
+
 - `GET /healthz`: the process is alive. Touches nothing else.
 - `GET /readyz`: the database is reachable and its schema is the one this
   version expects.
@@ -288,4 +391,6 @@ docker compose run --rm app migrate status
 and the data in them and cannot be undone, which is why it refuses to run
 without `--yes`. It is for development and for backing out a failed upgrade
 with a backup in hand. It leaves the `arcana_app` role in place, because roles
-are shared across the whole PostgreSQL server.
+are shared across the whole PostgreSQL server. It also leaves the job queue's
+`pgboss` schema, which the worker manages itself; `DROP SCHEMA pgboss CASCADE`
+removes it once no worker is running.

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { ConfigError, loadConfig } from './config.js';
+import { ConfigError, DEFAULT_IMAGE_CACHE_DIR, loadConfig } from './config.js';
 
 const valid = {
   DATABASE_URL: 'postgres://arcana@db.example/arcana',
@@ -14,7 +14,20 @@ describe('loadConfig', () => {
       adminUsername: undefined,
       adminPassword: undefined,
       trustedProxyHops: undefined,
+      imageCacheDir: DEFAULT_IMAGE_CACHE_DIR,
     });
+  });
+
+  it('reads IMAGE_CACHE_DIR, which must be an absolute path', () => {
+    expect(
+      loadConfig({ ...valid, IMAGE_CACHE_DIR: '/var/cache/arcana/images' }).imageCacheDir,
+    ).toBe('/var/cache/arcana/images');
+    expect(loadConfig({ ...valid, IMAGE_CACHE_DIR: '' }).imageCacheDir).toBe(
+      DEFAULT_IMAGE_CACHE_DIR,
+    );
+    expect(() => loadConfig({ ...valid, IMAGE_CACHE_DIR: 'images' })).toThrow(
+      /IMAGE_CACHE_DIR must be an absolute path/,
+    );
   });
 
   it('reads TRUSTED_PROXY_HOPS as a number of hops, or unset', () => {

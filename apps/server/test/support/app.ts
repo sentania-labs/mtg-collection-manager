@@ -1,8 +1,12 @@
 import { randomBytes } from 'node:crypto';
+import { mkdtemp, rm } from 'node:fs/promises';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
 import { Writable } from 'node:stream';
 import { pino } from 'pino';
 import type { FastifyInstance, InjectOptions, LightMyRequestResponse } from 'fastify';
 import { API_PREFIX, buildApp } from '../../src/api/app.js';
+import type { FetchLike } from '../../src/catalog/scryfall-client.js';
 import type { Config } from '../../src/config.js';
 import { latestVersion } from '../../src/db/migrator.js';
 import { RuntimeDb } from '../../src/db/runtime.js';
@@ -85,9 +89,15 @@ export interface TestApp {
 }
 
 export async function startTestApp(
-  options: { signInLimits?: SignInLimits; trustedProxyHops?: number | undefined } = {},
+  options: {
+    signInLimits?: SignInLimits;
+    trustedProxyHops?: number | undefined;
+    /** Stands in for Scryfall's image host. Without it, any image fetch fails. */
+    imageFetch?: FetchLike;
+  } = {},
 ): Promise<TestApp> {
   const database = await createTestDatabase();
+  const imageCacheDir = await mkdtemp(join(tmpdir(), 'arcana-test-images-'));
   const admin: Credentials = { username: 'admin', password: generatePassword() };
   const config: Config = {
     databaseUrl: database.url,
@@ -95,6 +105,7 @@ export async function startTestApp(
     adminUsername: admin.username,
     adminPassword: admin.password,
     trustedProxyHops: options.trustedProxyHops,
+    imageCacheDir,
   };
 
   const prepared = await prepareDatabase(config);
@@ -106,6 +117,10 @@ export async function startTestApp(
     logger: discardLogger(),
     signInLimits: options.signInLimits ?? { perUsername: 10_000, perAddress: 10_000 },
     trustedProxyHops: options.trustedProxyHops,
+    imageCacheDir,
+    imageFetch:
+      options.imageFetch ??
+      (() => Promise.reject(new Error('this test did not expect an image to be fetched'))),
   });
   await app.ready();
 
@@ -143,6 +158,7 @@ export async function startTestApp(
       await app.close();
       await db.destroy();
       await database.drop();
+      await rm(imageCacheDir, { recursive: true, force: true });
     },
   };
 }

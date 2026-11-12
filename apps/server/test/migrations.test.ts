@@ -69,6 +69,11 @@ describe('migrations', () => {
         'app_setting',
         'app_user',
         'audit_event',
+        'card_set',
+        'catalog_sync',
+        'oracle_card',
+        'printing',
+        'printing_migration',
         'schema_migration',
         'session',
       ]);

@@ -16,6 +16,12 @@ Reach it from your machine:
   curl http://127.0.0.1:8080/readyz
 {{- end }}
 
+Card data comes from Scryfall. The worker loads it on its first scheduled run
+(daily at 11:00 UTC unless an administrator changes it), or straight away when
+an administrator asks:
+
+  POST /api/v1/admin/catalog/syncs
+
 Once the administrator has signed in, ADMIN_USERNAME and ADMIN_PASSWORD are
 never read again and can be removed from the Secret or the values.
 {{- if .Values.postgresql.enabled }}

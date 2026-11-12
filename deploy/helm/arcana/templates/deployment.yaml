@@ -7,6 +7,12 @@ metadata:
     app.kubernetes.io/component: server
 spec:
   replicas: {{ .Values.replicaCount }}
+  {{- if .Values.imageCache.persistence.enabled }}
+  # The image cache volume can be attached to one pod at a time, so the old
+  # pod has to let go of it before the new one starts.
+  strategy:
+    type: Recreate
+  {{- end }}
   selector:
     matchLabels:
       {{- include "arcana.selectorLabels" . | nindent 6 }}
@@ -33,6 +39,8 @@ spec:
         runAsNonRoot: true
         runAsUser: 1000
         runAsGroup: 1000
+        # So the image cache volume is writable by the server's user.
+        fsGroup: 1000
         seccompProfile:
           type: RuntimeDefault
       containers:
@@ -45,8 +53,10 @@ spec:
               containerPort: 8080
               protocol: TCP
           env:
-            # These five are the only variables the server reads. Everything
-            # else is a setting an administrator changes in the application.
+            # These are the variables the chart sets. The sixth the server
+            # reads, IMAGE_CACHE_DIR, is set in the image to the path the
+            # image cache volume is mounted at below. Everything else is a
+            # setting an administrator changes in the application.
             - name: DATABASE_URL
               valueFrom:
                 secretKeyRef:
@@ -99,9 +109,23 @@ spec:
             readOnlyRootFilesystem: true
             capabilities:
               drop: ["ALL"]
+          volumeMounts:
+            # The one place the server writes: card images fetched from Scryfall.
+            - name: image-cache
+              mountPath: /var/cache/arcana/images
           {{- with .Values.resources }}
           resources:
             {{- toYaml . | nindent 12 }}
+          {{- end }}
+      volumes:
+        - name: image-cache
+          {{- if .Values.imageCache.persistence.enabled }}
+          persistentVolumeClaim:
+            claimName: {{ include "arcana.imageCache.fullname" . }}
+          {{- else }}
+          # Kept for the life of the pod. Images are fetched again after a restart.
+          emptyDir:
+            sizeLimit: {{ .Values.imageCache.ephemeralSizeLimit | quote }}
           {{- end }}
       {{- with .Values.nodeSelector }}
       nodeSelector:
