@@ -170,6 +170,7 @@ describe('administration', () => {
         'catalog.image_cache_max_mb',
         'catalog.sync_hour_utc',
         'catalog.sync_schedule',
+        'decks.auto_revision_idle_minutes',
         'log.level',
         'network.trusted_proxy_hops',
         'session.lifetime_hours',

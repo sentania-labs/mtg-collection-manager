@@ -2,8 +2,9 @@
 # Starts the Compose stack from a clean slate, the way an operator would, and
 # checks that it actually works: healthy, ready, first administrator can sign
 # in, the worker runs, card data loads and is searchable, a collection export
-# imports, undoes and re-imports, and a restart keeps the data. Every secret is
-# generated for this run.
+# imports, undoes and re-imports, a deck is built, saved, compared and
+# restored, and a restart keeps the data. Every secret is generated for this
+# run.
 #
 # Nothing here contacts Scryfall. The scheduled card data sync is turned off
 # before the worker starts, and the card data is the sample the tests use.
@@ -194,6 +195,39 @@ api GET /collection | grep --quiet '"collection":{"cards":0,'
 api POST "/imports/${twice_id}/commit" | grep --quiet '"number":2,"status":"committed"'
 api GET /collection | grep --quiet '"collection":{"cards":6,'
 
+step "a deck is built, its revisions are saved and compared, and an old one is restored"
+deck_id="$(api POST /decks '{"name":"Smoke deck","format":"legacy"}' | id_of)"
+test -n "${deck_id}"
+api POST "/decks/${deck_id}/import" '{"text":"4 Force of Will (ALL) 28\n\nSideboard\n2 Null Rod"}' |
+  grep --quiet '"imported":{"cards":6,"lines":2}'
+# The collection above holds three Force of Will, in two printings: the deck asks for four.
+api GET "/decks/${deck_id}" >"${workdir}/deck.json"
+grep --quiet '"mainCount":4,"sideCount":2' "${workdir}/deck.json"
+grep --quiet '"owned":3,"needed":4,"missing":1' "${workdir}/deck.json"
+# Decks reserve nothing: the collection is what it was.
+api GET /collection | grep --quiet '"collection":{"cards":6,'
+
+api POST "/decks/${deck_id}/revisions" '{"name":"First"}' | grep --quiet '"number":1,"name":"First"'
+# The same list again is not a second revision.
+api POST "/decks/${deck_id}/revisions" '{}' | grep --quiet '"code":"no_changes"'
+force_id="$(api GET '/catalog/cards?q=force+of+will' | sed --quiet 's/^{"cards":\[{"oracleId":"\([0-9a-f-]*\)".*/\1/p')"
+test -n "${force_id}"
+api PATCH "/decks/${deck_id}/cards/${force_id}" '{"main":3}' | grep --quiet '"dirty":true'
+api POST "/decks/${deck_id}/revisions" '{}' | grep --quiet '"number":2,'
+
+api GET "/decks/${deck_id}/compare?from=1&to=2" >"${workdir}/compare.json"
+grep --quiet '"direction":"forward","identical":false' "${workdir}/compare.json"
+grep --quiet '"main":{"from":4,"to":3,"added":0,"removed":1,"printingChanges":0}' "${workdir}/compare.json"
+
+# Restoring the first adds a third. The first two are still there, as they were.
+api POST "/decks/${deck_id}/revisions/1/restore" >"${workdir}/restore.json"
+grep --quiet '"number":3,"name":"Restored r1"' "${workdir}/restore.json"
+grep --quiet '"kind":"restore"' "${workdir}/restore.json"
+grep --quiet '"restoredFrom":1},"autoSaved":null' "${workdir}/restore.json"
+api GET "/decks/${deck_id}/compare?from=1&to=3" | grep --quiet '"identical":true'
+api GET "/decks/${deck_id}/revisions/2" | grep --quiet '"mainCount":3,"sideCount":2'
+api GET "/decks/${deck_id}/revisions" | grep --quiet '"revisionCount":3,'
+
 step "a restart keeps accounts and sessions, and does not provision again"
 compose restart app
 compose up --detach --wait --wait-timeout 120
@@ -202,9 +236,11 @@ curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/me" |
   grep --quiet "\"username\":\"${admin_username}\""
 compose logs --no-color --no-log-prefix app >"${workdir}/app.log"
 grep --quiet '"msg":"an administrator already exists' "${workdir}/app.log"
+# The deck and its history are where they were.
+api GET "/decks/${deck_id}/revisions" | grep --quiet '"revisionCount":3,'
 
 step "the same image runs the migration commands, and will not revert without --yes"
-compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2,3\]'
+compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2,3,4\]'
 if compose run --rm --no-TTY app migrate down --to 0 >"${workdir}/down.log" 2>&1; then
   echo "migrate down ran without --yes" >&2
   exit 1
@@ -216,12 +252,14 @@ curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/me" |
 # What each table holds, read as the bundled server's superuser.
 row_counts() {
   compose exec --no-TTY db psql --username arcana --dbname "$1" --tuples-only --no-align --command "
-    SELECT format('users=%s sessions=%s settings=%s audit=%s printings=%s locations=%s lots=%s ledger=%s imports=%s',
+    SELECT format('users=%s sessions=%s settings=%s audit=%s printings=%s locations=%s lots=%s ledger=%s imports=%s decks=%s deck_cards=%s revisions=%s revision_cards=%s',
       (SELECT count(*) FROM app_user), (SELECT count(*) FROM session),
       (SELECT count(*) FROM app_setting), (SELECT count(*) FROM audit_event),
       (SELECT count(*) FROM printing), (SELECT count(*) FROM location),
       (SELECT count(*) FROM inventory_lot), (SELECT count(*) FROM inventory_ledger),
-      (SELECT count(*) FROM import_batch))"
+      (SELECT count(*) FROM import_batch), (SELECT count(*) FROM deck),
+      (SELECT count(*) FROM deck_entry), (SELECT count(*) FROM deck_revision),
+      (SELECT count(*) FROM deck_revision_entry))"
 }
 
 # Restores a dump into a new database owned by, and restored as, the given role.
@@ -263,7 +301,7 @@ GRANT pg_read_all_data TO arcana_backup;
 SQL
 compose run --rm --no-TTY \
   --env "DATABASE_URL=postgres://own_arcana:${owner_password}@db:5432/own_arcana" \
-  app migrate up | grep --quiet '"applied":\[1,2,3\]'
+  app migrate up | grep --quiet '"applied":\[1,2,3,4\]'
 compose exec --no-TTY db psql --quiet --set ON_ERROR_STOP=1 --username arcana --dbname own_arcana <<'SQL'
 INSERT INTO app_user (username, role, password_hash) VALUES ('backup-check', 'admin', 'not-a-hash');
 INSERT INTO session (owner_id, token_hash, expires_at)
@@ -284,7 +322,7 @@ grep --quiet 'row-level security' "${workdir}/owner.err"
 compose exec --no-TTY db pg_dump --username arcana_backup own_arcana >"${workdir}/own.sql"
 restore_as own_arcana restored_own "${workdir}/own.sql"
 row_counts own_arcana
-own_rows="users=1 sessions=1 settings=1 audit=1 printings=0 locations=1 lots=0 ledger=0 imports=0"
+own_rows="users=1 sessions=1 settings=1 audit=1 printings=0 locations=1 lots=0 ledger=0 imports=0 decks=0 deck_cards=0 revisions=0 revision_cards=0"
 test "$(row_counts own_arcana)" = "${own_rows}"
 test "$(row_counts restored_own)" = "${own_rows}"
 # The restored tables belong to the owning role and are still protected.

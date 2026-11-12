@@ -45,6 +45,11 @@ export const TABLES: Record<string, TableClass> = {
   inventory_ledger: 'owner-scoped',
   import_batch: 'owner-scoped',
   import_row: 'owner-scoped',
+  // Decks: the list each one is working on, and its immutable revisions.
+  deck: 'owner-scoped',
+  deck_entry: 'owner-scoped',
+  deck_revision: 'owner-scoped',
+  deck_revision_entry: 'owner-scoped',
 };
 
 const OWNER_POLICY = '(owner_id = app_actor_id())';

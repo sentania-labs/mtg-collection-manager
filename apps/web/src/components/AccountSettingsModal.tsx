@@ -31,6 +31,11 @@ const SETTING_META: Record<string, SettingMeta> = {
     label: 'Card image cache limit (MB)',
     description: 'Maximum disk space allocated for locally cached card pictures.',
   },
+  'decks.auto_revision_idle_minutes': {
+    label: 'Automatic deck revision wait (minutes)',
+    description:
+      'How long a deck with unsaved changes is left alone before a revision is saved for it.',
+  },
 };
 
 const getSettingMeta = (key: string): SettingMeta => {

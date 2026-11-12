@@ -267,7 +267,13 @@ const TAGS_START = ' #';
 /** "(MMQ) 61" or "(MMQ)" at the end of a line: a set code and maybe a collector number. */
 const PRINTING = /^(.*\S)\s+\(([A-Za-z0-9]{2,8})\)(?:\s+(\S+))?$/;
 
-function readTextLine(text: string, lineNo: number): ParsedLine | undefined {
+/**
+ * Reads one line of a card list. `undefined` for a line that is not a card
+ * and is not meant to be: blank, a section heading, a comment. A line that
+ * should have been a card and is not comes back `unreadable`. Deck lists are
+ * read with this too (deck/text.ts), which tracks the sections itself.
+ */
+export function readTextLine(text: string, lineNo: number): ParsedLine | undefined {
   const whole = text.trim();
   if (whole === '') return undefined;
   // A line too long to be a card line is not matched against anything: the

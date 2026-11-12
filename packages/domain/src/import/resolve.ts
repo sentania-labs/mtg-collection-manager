@@ -135,7 +135,7 @@ export interface Resolution {
 }
 
 /** Collector numbers as compared: "028" and "28" are the same number, "28a" and "28A" too. */
-function sameNumber(a: string, b: string): boolean {
+export function sameCollectorNumber(a: string, b: string): boolean {
   const normal = (value: string) =>
     value
       .trim()
@@ -227,7 +227,9 @@ export function resolveLine(line: ParsedLine, lookup: LineLookup, fix: LineFix =
       }
       const number = line.collectorNumber.trim();
       if (number !== '') {
-        const numbered = inSet.filter((candidate) => sameNumber(candidate.collectorNumber, number));
+        const numbered = inSet.filter((candidate) =>
+          sameCollectorNumber(candidate.collectorNumber, number),
+        );
         if (numbered.length !== 1) {
           return needsPrinting(
             'number_not_in_set',

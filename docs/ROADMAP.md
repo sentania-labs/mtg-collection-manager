@@ -12,7 +12,7 @@ Milestones are in dependency order. Current state is in [STATUS.md](./STATUS.md)
 | M1 | Foundation: workspace, CI, migrations, ownership enforcement, authentication, versioned API, logging, health, Compose, Helm, first administrator | | Two accounts cannot read or write each other's rows; the same image starts under Compose and under Helm and reports healthy |
 | M2 | Card catalog: ingest from Scryfall bulk data, search, printings, legality, image cache, the background worker | M1 | A real Default Cards file loads; "force of w" returns Force of Will with all its printings in under 100 ms |
 | M3 | Inventory and import: locations, lots, copies, ledger, import preview, commit, undo | M2 | A real export previews, reconciles, commits, undoes, and re-imports without duplicates |
-| M4 | Decks and history: decks, working list, text import and export, revisions, diff, restore | M2 | Any two revisions diff correctly; a restore creates a new revision and changes no old one |
+| M4 | Decks and history: decks, working list, text import and export, ownership, format check, revisions, diff, restore | M2 | Any two revisions diff correctly, including printing-only changes; a restore creates a new revision and changes no old one |
 | M5 | Interface for the slice, including the admin screens | M0, M1 to M4 | The seven evaluation scenarios pass end to end at desktop and phone sizes |
 | M6 | Release: screenshot baselines, accessibility checks, backup notes, `v0.1.0` | M5 | Acceptance criteria met; tagged |
 
@@ -36,3 +36,4 @@ leaves room for each; none is built.
 - [ADR 0002: Ownership enforcement](./adr/0002-ownership-enforcement.md)
 - [ADR 0003: Card catalog](./adr/0003-card-catalog.md)
 - [ADR 0004: Inventory and import](./adr/0004-inventory-and-import.md)
+- [ADR 0005: Decks and history](./adr/0005-decks-and-history.md)

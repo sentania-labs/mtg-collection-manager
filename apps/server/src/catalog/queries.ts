@@ -245,7 +245,7 @@ function toPrinting(row: PrintingRow, pricesAsOf: Date | null): PrintingView {
 }
 
 /** When the prices in the catalog were taken: the date on the last bulk file loaded. */
-async function pricesAsOf(db: Db): Promise<Date | null> {
+export async function pricesAsOf(db: Db): Promise<Date | null> {
   const row = await db
     .selectFrom('catalog_sync')
     .select('bulk_updated_at')

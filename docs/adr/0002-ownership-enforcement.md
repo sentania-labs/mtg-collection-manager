@@ -87,6 +87,16 @@ has no administrator clause, and there is no code path that sets a different
 actor. Whether the actor is an administrator is read from the database by
 `app_actor_is_admin()`, not passed in by the application.
 
+## Background jobs act as an account
+
+A job that works on account data does it the way a request does: inside
+`withActor`, as the application role, for one account at a time. The worker's
+automatic deck revisions (ADR 0005) are the first. The worker reads the list
+of accounts as the owning role, which the account directory allows, and then
+takes each account's turn as that account. No policy has a clause for jobs
+and no owner-scoped table is exempt from being forced; a job that forgot to
+say whose data it wanted would see none.
+
 ## Tables that are not owner-scoped
 
 | Table | Rule |
@@ -176,3 +186,5 @@ the mistakes these tests exist to catch.
    (A table that is not owner-scoped has its exact policies pinned in the
    same file instead.)
 4. Add its routes to `apps/server/test/isolation.api.test.ts`.
+5. If a background job will work on it, the job goes through `withActor`
+   for each account, as above.

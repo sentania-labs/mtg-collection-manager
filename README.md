@@ -33,9 +33,9 @@ The application is being built behind the prototype, backend first. The mockup i
 - [Implementation status](./docs/STATUS.md): what exists today, on one page
 - [Roadmap](./docs/ROADMAP.md)
 - [Deploying](./docs/DEPLOYMENT.md): Docker Compose and Helm, the six environment variables, and loading card data
-- Decisions: [ADR 0001, stack](./docs/adr/0001-stack.md) · [ADR 0002, ownership enforcement](./docs/adr/0002-ownership-enforcement.md) · [ADR 0003, card catalog](./docs/adr/0003-card-catalog.md) · [ADR 0004, inventory and import](./docs/adr/0004-inventory-and-import.md)
+- Decisions: [ADR 0001, stack](./docs/adr/0001-stack.md) · [ADR 0002, ownership enforcement](./docs/adr/0002-ownership-enforcement.md) · [ADR 0003, card catalog](./docs/adr/0003-card-catalog.md) · [ADR 0004, inventory and import](./docs/adr/0004-inventory-and-import.md) · [ADR 0005, decks and history](./docs/adr/0005-decks-and-history.md)
 
-What exists so far is the foundation (accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs); the card catalog: every Magic printing from Scryfall's bulk data, searchable locally, with legality, prices and cached images, kept current by a background worker; and each account's own inventory: storage locations, lots of cards with a ledger of every change, individually identified copies, a collection to browse and search, and import from ManaBox, Moxfield and plain card lists with a preview, a commit and an undo. The web interface has sign-in, a card search table, a collection browser, and an import flow with preview, commit and undo; the deck and admin screens are still to come.
+What exists so far is the foundation (accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs); the card catalog: every Magic printing from Scryfall's bulk data, searchable locally, with legality, prices and cached images, kept current by a background worker; each account's own inventory: storage locations, lots of cards with a ledger of every change, individually identified copies, a collection to browse and search, and import from ManaBox, Moxfield and plain card lists with a preview, a commit and an undo; and decks: a main deck and sideboard, a printing chosen per card, what you own of each card, a format check, lists pasted in and exported, and a history of immutable revisions that can be compared with each other and restored. The web interface has sign-in, a card search table, a collection browser, and an import flow with preview, commit and undo; the deck and admin screens are still to come.
 
 Card data and images are provided by [Scryfall](https://scryfall.com). Arcana is not affiliated with or endorsed by Scryfall. Arcana is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
 
@@ -79,7 +79,7 @@ pnpm run smoke:compose    # builds the image, starts the stack, signs in
 pnpm run check:chart      # lints and schema-checks the Helm chart; needs helm and kubeconform
 ```
 
-The catalog tests load real card data: 188 printings copied from a Scryfall bulk file into `apps/server/test/fixtures`. No test contacts Scryfall. The import tests read collection exports from `apps/server/test/fixtures/imports`, written to the tools' formats with those same cards; the README there says how.
+The catalog tests load real card data: 188 printings copied from a Scryfall bulk file into `apps/server/test/fixtures`. No test contacts Scryfall. The import tests read collection exports from `apps/server/test/fixtures/imports`, written to the tools' formats with those same cards; the README there says how. The deck tests read a Legacy list from `apps/server/test/fixtures/decks`, made of the same cards.
 
 Layout: `packages/domain` holds rules with no I/O; `apps/server` is the API server and the worker, with its SQL migrations in `apps/server/migrations`; `deploy/helm/arcana` is the chart.
 

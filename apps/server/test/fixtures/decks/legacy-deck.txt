@@ -1,0 +1,21 @@
+4 Force of Will (ALL) 28
+4 Force of Negation (MH1) 52
+4 Delver of Secrets // Insectile Aberration (ISD) 51
+4 Dandân
+4 Fire // Ice (APC) 128
+4 Lim-Dûl's Vault
+4 Bonecrusher Giant // Stomp
+4 Jötun Grunt
+4 Séance
+4 Gisela, the Broken Blade
+4 Bruna, the Fading Light
+4 Valki, God of Lies // Tibalt, Cosmic Impostor
+4 Akki Lavarunner // Tok-Tok, Volcano Born
+4 Urza's Saga (MH2) 259
+4 Jinnie Fay, Jetmir's Second
+
+Sideboard
+4 Null Rod (WTH) 154
+4 Stony Silence
+4 Force of Vigor
+3 Liliana, Dreadhorde General
