@@ -154,4 +154,47 @@ test.describe('Collection Browser', () => {
     await expect(page.getByLabel('Card name to add')).toBeVisible();
     await expect(submitBtn).not.toBeVisible();
   });
+
+  test('removes last copy with confirmation and undo', async ({ page }) => {
+    await setupMockApi(page, true);
+    await page.goto('/#/collection');
+
+    // Switch to By printing
+    await page.getByRole('button', { name: 'By printing' }).click();
+
+    // Look for a lot with quantity 1 (e.g. Eternal Masters)
+    const lotRow = page.locator('table.t tbody tr').filter({ hasText: 'Eternal Masters' });
+    await expect(lotRow.locator('.st b')).toHaveText('1');
+
+    // Minus button is active
+    const minusBtn = lotRow.getByRole('button', { name: /remove one copy/i });
+    await minusBtn.click();
+
+    // Prompts inline confirmation
+    await expect(lotRow).toContainText(/remove/i);
+    const cancelBtn = lotRow.getByRole('button', { name: /cancel/i });
+    await expect(cancelBtn).toBeVisible();
+
+    // Cancel leaves it intact
+    await cancelBtn.click();
+    await expect(lotRow.locator('.st b')).toHaveText('1');
+
+    // Click minus again and confirm Remove
+    await lotRow.getByRole('button', { name: /remove one copy/i }).click();
+    const confirmRemoveBtn = lotRow
+      .getByRole('button', { name: /confirm removing|remove/i })
+      .first();
+    await confirmRemoveBtn.click();
+
+    // Row is removed and undo banner is displayed
+    const undoBanner = page.locator('.note[role="status"]');
+    await expect(undoBanner).toContainText(/removed/i);
+    const undoBtn = undoBanner.getByRole('button', { name: /undo/i });
+    await expect(undoBtn).toBeVisible();
+
+    // Clicking undo restores the card
+    await undoBtn.click();
+    await expect(undoBanner).not.toBeVisible();
+    await expect(page.locator('table.t')).toContainText('Eternal Masters');
+  });
 });

@@ -330,9 +330,12 @@ export const ImportView: React.FC = () => {
   const filteredRows = rows.filter((r) => {
     if (filter === 'all') return true;
     if (filter === 'ready')
-      return r.status === 'new' || r.status === 'merge' || r.status === 'unchanged';
+      return (
+        (r.status === 'new' || r.status === 'merge' || r.status === 'unchanged') &&
+        r.combinedInto === null
+      );
     if (filter === 'attention') return r.status === 'needs_printing' || r.status === 'problem';
-    return r.status === 'combined';
+    return r.combinedInto !== null || r.status === 'combined';
   });
 
   const summary = currentImport?.summary;
@@ -714,49 +717,20 @@ export const ImportView: React.FC = () => {
                 <button type="button" className="btn" onClick={() => void handleBackToStep1()}>
                   Back
                 </button>
-                {needsAttention > 0 ? (
-                  <>
-                    <button
-                      type="button"
-                      className="btn pri"
-                      onClick={() => {
-                        setFilter('attention');
-                        firstAttentionRef.current?.scrollIntoView({ behavior: 'smooth' });
-                      }}
-                    >
-                      Fix {needsAttention} line{needsAttention === 1 ? '' : 's'}
-                    </button>
-                    <button
-                      type="button"
-                      className="lnk"
-                      style={{ marginLeft: 8 }}
-                      onClick={() => {
-                        const confirmDup = isDuplicate && mode === 'add';
-                        if (confirmDup) {
-                          setDuplicateWarningDismissed(true);
-                        }
-                        void handleCommit(confirmDup);
-                      }}
-                    >
-                      Skip {needsAttention === 1 ? 'that line' : `those ${needsAttention} lines`},
-                      import {summary.cardsAdded} cards
-                    </button>
-                  </>
-                ) : (
-                  <button
-                    type="button"
-                    className="btn pri"
-                    onClick={() => {
-                      const confirmDup = isDuplicate && mode === 'add';
-                      if (confirmDup) {
-                        setDuplicateWarningDismissed(true);
-                      }
-                      void handleCommit(confirmDup);
-                    }}
-                  >
-                    Import {summary.cardsAdded} cards
-                  </button>
-                )}
+                <button
+                  type="button"
+                  className="btn pri"
+                  onClick={() => {
+                    const confirmDup = isDuplicate && mode === 'add';
+                    if (confirmDup) {
+                      setDuplicateWarningDismissed(true);
+                    }
+                    void handleCommit(confirmDup);
+                  }}
+                >
+                  Import {summary.cardsAdded} cards
+                  {needsAttention > 0 ? ` (skip ${needsAttention})` : ''}
+                </button>
               </>
             )}
           </div>
@@ -808,6 +782,16 @@ export const ImportView: React.FC = () => {
                   );
 
                   const printings = rowPrintings[row.line] ?? [];
+                  const sugLabel = row.suggestion
+                    ? row.suggestion.kind === 'card'
+                      ? row.suggestion.name
+                      : row.suggestion.kind === 'finish'
+                        ? (FINISH_NAMES[row.suggestion.finish] ?? row.suggestion.finish)
+                        : row.suggestion.kind === 'condition'
+                          ? (CONDITION_NAMES[row.suggestion.condition] ?? row.suggestion.condition)
+                          : row.suggestion.language
+                    : '';
+                  const isCombined = row.combinedInto !== null;
 
                   return (
                     <tr
@@ -818,8 +802,10 @@ export const ImportView: React.FC = () => {
                       }
                     >
                       <td className="num mut">{row.line}</td>
-                      <td className={`s-${row.status} nw`}>
-                        {STATUS_DISPLAY_LABELS[row.status] ?? row.status}
+                      <td className={`${isCombined ? 's-dup' : `s-${row.status}`} nw`}>
+                        {isCombined
+                          ? 'Combined'
+                          : (STATUS_DISPLAY_LABELS[row.status] ?? row.status)}
                         {isFixed && !isAttention && (
                           <span className="tag" style={{ marginLeft: 4 }}>
                             fixed
@@ -877,53 +863,55 @@ export const ImportView: React.FC = () => {
                           : row.file.condition}
                       </td>
                       <td>
-                        {row.status === 'needs_printing' && (
-                          <span className="warn">
-                            {row.message ?? 'Card has multiple printings.'} Choose a printing, or
-                            this line is skipped.
-                          </span>
-                        )}
-                        {row.status === 'problem' && (
-                          <span className="bad">
-                            {row.message ?? 'Cannot import card.'}{' '}
-                            {row.suggestion ? (
-                              <>
-                                This line is skipped unless you choose{' '}
-                                <button
-                                  type="button"
-                                  className="lnk"
-                                  onClick={() => void handleAcceptSuggestion(row)}
-                                >
-                                  {row.suggestion.kind === 'card'
-                                    ? row.suggestion.name
-                                    : row.suggestion.kind === 'finish'
-                                      ? FINISH_NAMES[row.suggestion.finish]
-                                      : row.suggestion.kind === 'condition'
-                                        ? CONDITION_NAMES[row.suggestion.condition]
-                                        : row.suggestion.language}
-                                </button>
-                              </>
-                            ) : (
-                              'This line is skipped.'
-                            )}
-                          </span>
-                        )}
-                        {row.status === 'new' && (
-                          <span className="ok">
-                            Adds {row.effectiveQuantity ?? row.quantity ?? 1} new copy
-                          </span>
-                        )}
-                        {row.status === 'merge' && (
-                          <span>
-                            Merges with owned cards ({row.delta >= 0 ? '+' : ''}
-                            {row.delta})
-                          </span>
-                        )}
-                        {row.status === 'unchanged' && (
-                          <span className="mut">Already owned in this quantity</span>
-                        )}
-                        {row.status === 'combined' && (
+                        {isCombined ? (
                           <span className="mut">Counted on line {row.combinedInto}</span>
+                        ) : (
+                          <>
+                            {row.status === 'needs_printing' && (
+                              <span className="warn">
+                                {row.message ?? 'Card has multiple printings.'} Choose a printing,
+                                or this line is skipped.
+                              </span>
+                            )}
+                            {row.status === 'problem' && (
+                              <div>
+                                <span className="bad">
+                                  {row.message ?? 'Cannot import card.'}{' '}
+                                  {row.suggestion
+                                    ? 'This line is skipped unless you choose:'
+                                    : 'This line is skipped.'}
+                                </span>
+                                {row.suggestion && (
+                                  <div style={{ marginTop: 4 }}>
+                                    <button
+                                      type="button"
+                                      className="btn"
+                                      onClick={() => void handleAcceptSuggestion(row)}
+                                    >
+                                      Use {sugLabel}
+                                    </button>
+                                  </div>
+                                )}
+                              </div>
+                            )}
+                            {row.status === 'new' && (
+                              <span className="ok">
+                                Adds {row.effectiveQuantity ?? row.quantity ?? 1} new copy
+                              </span>
+                            )}
+                            {row.status === 'merge' && (
+                              <span>
+                                Merges with owned cards ({row.delta >= 0 ? '+' : ''}
+                                {row.delta})
+                              </span>
+                            )}
+                            {row.status === 'unchanged' && (
+                              <span className="mut">Already owned in this quantity</span>
+                            )}
+                            {row.status === 'combined' && (
+                              <span className="mut">Counted on line {row.combinedInto}</span>
+                            )}
+                          </>
                         )}
                         {isFixed && (
                           <button
@@ -942,6 +930,29 @@ export const ImportView: React.FC = () => {
               )}
             </tbody>
           </table>
+
+          {!busy && (
+            <div className="tb" style={{ margin: '12px 0 20px' }}>
+              <span className="sp" />
+              <button type="button" className="btn" onClick={() => void handleBackToStep1()}>
+                Back
+              </button>
+              <button
+                type="button"
+                className="btn pri"
+                onClick={() => {
+                  const confirmDup = isDuplicate && mode === 'add';
+                  if (confirmDup) {
+                    setDuplicateWarningDismissed(true);
+                  }
+                  void handleCommit(confirmDup);
+                }}
+              >
+                Import {summary.cardsAdded} cards
+                {needsAttention > 0 ? ` (skip ${needsAttention})` : ''}
+              </button>
+            </div>
+          )}
         </>
       )}
 
@@ -949,27 +960,47 @@ export const ImportView: React.FC = () => {
       {step === 3 && completedImport && (
         <>
           <div className="note" role="status" style={{ margin: '8px 0' }}>
-            <b>Import #{completedImport.number ?? completedImport.id.slice(0, 8)} finished.</b>{' '}
-            {completedImport.summary.cardsAdded >= 0
-              ? `${completedImport.summary.cardsAdded} cards added`
-              : `${-completedImport.summary.cardsAdded} cards removed`}{' '}
-            across {completedImport.summary.printings ?? 0} printings,{' '}
-            {skippedRows.length > 0 ? `${skippedRows.length} lines skipped` : 'no lines skipped'}.
-            Your collection is now {completedImport.summary.collectionAfter.toLocaleString()} cards.
+            {completedImport.status === 'undone' ? (
+              <>
+                <b>Import #{completedImport.number ?? completedImport.id.slice(0, 8)} undone.</b>{' '}
+                The {completedImport.summary.cardsAdded} cards added by this import have been
+                removed. Your collection is back to{' '}
+                {completedImport.summary.collectionBefore.toLocaleString()} cards.
+              </>
+            ) : (
+              <>
+                <b>Import #{completedImport.number ?? completedImport.id.slice(0, 8)} finished.</b>{' '}
+                {completedImport.summary.cardsAdded >= 0
+                  ? `${completedImport.summary.cardsAdded} cards added`
+                  : `${-completedImport.summary.cardsAdded} cards removed`}{' '}
+                across {completedImport.summary.printings ?? 0} printings,{' '}
+                {skippedRows.length > 0
+                  ? `${skippedRows.length} lines skipped`
+                  : 'no lines skipped'}
+                . Your collection is now {completedImport.summary.collectionAfter.toLocaleString()}{' '}
+                cards.
+              </>
+            )}
           </div>
 
           <div className="tb" style={{ margin: '12px 0' }}>
-            <a className="btn pri" href={`#/collection?import=${completedImport.id}`}>
-              View imported cards
-            </a>
-            {completedImport.status !== 'undone' && (
-              <button
-                type="button"
-                className="btn"
-                onClick={() => void handleUndoImport(completedImport.id)}
-              >
-                Undo this import
-              </button>
+            {completedImport.status === 'undone' ? (
+              <a className="btn pri" href="#/collection">
+                View collection
+              </a>
+            ) : (
+              <>
+                <a className="btn pri" href={`#/collection?import=${completedImport.id}`}>
+                  View imported cards
+                </a>
+                <button
+                  type="button"
+                  className="btn"
+                  onClick={() => void handleUndoImport(completedImport.id)}
+                >
+                  Undo this import
+                </button>
+              </>
             )}
             <button
               type="button"

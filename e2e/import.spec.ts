@@ -52,12 +52,14 @@ test.describe('Import Flow', () => {
     results = await new AxeBuilder({ page }).analyze();
     expect(results.violations).toEqual([]);
 
-    // Skip flagged lines and import ready cards
-    const skipAndImportBtn = page.getByRole('button', {
-      name: /skip that line, import 5 cards/i,
-    });
-    await expect(skipAndImportBtn).toBeVisible();
-    await skipAndImportBtn.click();
+    // Skip flagged lines and import ready cards (primary commit button)
+    const commitBtn = page
+      .getByRole('button', {
+        name: /import 5 cards \(skip 1\)/i,
+      })
+      .first();
+    await expect(commitBtn).toBeVisible();
+    await commitBtn.click();
 
     // Step 3: Done
     await expect(page.locator('.steps')).toContainText('3 Done');
@@ -74,8 +76,9 @@ test.describe('Import Flow', () => {
     await expect(undoBtn).toBeVisible();
     await undoBtn.click();
 
-    // Import is marked undone
-    await expect(page.locator('.note')).toBeVisible();
+    // Import is marked undone and offers view collection
+    await expect(page.locator('.note')).toContainText(/import #1 undone/i);
+    await expect(page.getByRole('link', { name: /view collection/i })).toBeVisible();
 
     // Verify axe accessibility in Step 3
     results = await new AxeBuilder({ page }).analyze();
@@ -97,7 +100,7 @@ test.describe('Import Flow', () => {
     // Status changes to fixed
     const fixedRow = page.locator('table.imp tbody tr').nth(2);
     await expect(fixedRow).toContainText('fixed');
-    await expect(page.getByRole('button', { name: /import 6 cards/i })).toBeVisible();
+    await expect(page.getByRole('button', { name: /import 6 cards/i }).first()).toBeVisible();
   });
 
   test('repeated import in add mode with flagged rows allows confirming duplicate when skipping flagged rows', async ({
@@ -129,12 +132,112 @@ test.describe('Import Flow', () => {
     await expect(confirmCheckbox).not.toBeChecked();
 
     // Skip flagged lines and import ready cards with duplicate confirmed
-    const skipBtn = page.getByRole('button', { name: /skip that line, import 5 cards/i });
+    const skipBtn = page.getByRole('button', { name: /import 5 cards \(skip 1\)/i }).first();
     await expect(skipBtn).toBeVisible();
     await skipBtn.click();
 
     // Successfully completes import instead of 409 rejection
     await expect(page.locator('.steps')).toContainText('3 Done');
     await expect(page.locator('.note')).toContainText(/Import #1 finished/i);
+  });
+
+  test('displays visible suggestion button on problem row and filters combined rows', async ({
+    page,
+  }) => {
+    await setupMockApi(page, true);
+
+    // Override rows response to include a problem row with suggestion and a combined row
+    await page.route('**/api/v1/imports/*/rows*', async (route) => {
+      await route.fulfill({
+        status: 200,
+        contentType: 'application/json',
+        body: JSON.stringify({
+          rows: [
+            {
+              line: 1,
+              text: 'Null Rod,WTH,154,foil,1,near_mint,en',
+              file: {
+                name: 'Null Rod',
+                set: 'WTH',
+                collectorNumber: '154',
+                quantity: '1',
+                finish: 'foil',
+                condition: 'near_mint',
+                language: 'en',
+              },
+              status: 'problem',
+              combinedInto: null,
+              card: { oracleId: '956381ba-0000-0000-0000-000000000002', name: 'Null Rod' },
+              printing: {
+                printingId: '956381ba-pr02-0000-0000-000000000002',
+                set: { code: 'WTH', name: 'Weatherlight' },
+                collectorNumber: '154',
+                lang: 'en',
+                releasedAt: '1997-06-09',
+                finishes: ['nonfoil'],
+              },
+              finish: 'foil',
+              condition: 'NM',
+              language: 'en',
+              quantity: 1,
+              issue: 'finish_unavailable',
+              message: 'Card was not printed in foil',
+              suggestion: { kind: 'finish', finish: 'nonfoil' },
+              fix: {},
+              lotId: null,
+              owned: null,
+              effectiveQuantity: 0,
+              delta: 0,
+            },
+            {
+              line: 2,
+              text: 'Force of Will,ALL,28,normal,1,near_mint,en',
+              file: {
+                name: 'Force of Will',
+                set: 'ALL',
+                collectorNumber: '28',
+                quantity: '1',
+                finish: 'normal',
+                condition: 'near_mint',
+                language: 'en',
+              },
+              status: 'new',
+              combinedInto: 1,
+              card: { oracleId: '956381ba-0000-0000-0000-000000000001', name: 'Force of Will' },
+              printing: null,
+              finish: 'nonfoil',
+              condition: 'NM',
+              language: 'en',
+              quantity: 1,
+              issue: null,
+              message: null,
+              suggestion: null,
+              fix: {},
+              lotId: null,
+              owned: null,
+              effectiveQuantity: 1,
+              delta: 1,
+            },
+          ],
+          hasMore: false,
+        }),
+      });
+    });
+
+    await page.goto('/#/import');
+    await page.getByRole('button', { name: /load sample file/i }).click();
+    await page.getByRole('button', { name: /preview import/i }).click();
+
+    // Problem row has visible "Use Nonfoil" button
+    const useNonfoilBtn = page.getByRole('button', { name: /use nonfoil/i });
+    await expect(useNonfoilBtn).toBeVisible();
+
+    // Row 2 is combined and displays "Counted on line 1"
+    await expect(page.locator('table.imp')).toContainText('Counted on line 1');
+
+    // Filter by "Combined" chip
+    await page.getByRole('button', { name: /combined/i }).click();
+    await expect(page.locator('table.imp tbody tr')).toHaveCount(1);
+    await expect(page.locator('table.imp')).toContainText('Counted on line 1');
   });
 });

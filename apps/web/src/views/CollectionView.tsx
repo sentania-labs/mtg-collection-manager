@@ -90,6 +90,14 @@ export const CollectionView: React.FC = () => {
   const [newLocationName, setNewLocationName] = useState('');
   const [showAddLocation, setShowAddLocation] = useState(false);
 
+  // Lot removal confirmation and undo state
+  const [confirmDeleteLotId, setConfirmDeleteLotId] = useState<string | null>(null);
+  const [undoRemovedLot, setUndoRemovedLot] = useState<{
+    id: string;
+    cardName: string;
+    previousQty: number;
+  } | null>(null);
+
   const searchInputRef = useRef<HTMLInputElement>(null);
   const queryGenRef = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
@@ -283,7 +291,10 @@ export const CollectionView: React.FC = () => {
   const handleLotQuantityDelta = (lot: CollectionLot, delta: number) => {
     const currentQty = pendingQuantitiesRef.current.get(lot.id) ?? lot.quantity;
     const newQty = currentQty + delta;
-    if (newQty < 1) return;
+    if (newQty < 1) {
+      setConfirmDeleteLotId(lot.id);
+      return;
+    }
 
     pendingQuantitiesRef.current.set(lot.id, newQty);
     updateLotLocally(lot.id, { quantity: newQty });
@@ -312,6 +323,45 @@ export const CollectionView: React.FC = () => {
       });
 
     lotQueuesRef.current.set(lot.id, nextPromise);
+  };
+
+  const handleExecuteDelete = async (lot: CollectionLot) => {
+    setConfirmDeleteLotId(null);
+    setUndoRemovedLot({
+      id: lot.id,
+      cardName: lot.printing.name,
+      previousQty: lot.quantity,
+    });
+    try {
+      await api.updateCollectionLot(lot.id, { quantity: 0 });
+      const current = dataRef.current;
+      const count = current
+        ? current.group === 'card'
+          ? current.cards.length
+          : current.lots.length
+        : 0;
+      await fetchCollection(false, true, Math.min(200, Math.max(50, count)));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not remove card.');
+    }
+  };
+
+  const handleUndoRemoveLot = async () => {
+    if (!undoRemovedLot) return;
+    const toRestore = undoRemovedLot;
+    setUndoRemovedLot(null);
+    try {
+      await api.updateCollectionLot(toRestore.id, { quantity: toRestore.previousQty });
+      const current = dataRef.current;
+      const count = current
+        ? current.group === 'card'
+          ? current.cards.length
+          : current.lots.length
+        : 0;
+      await fetchCollection(false, true, Math.min(200, Math.max(50, count)));
+    } catch (err: unknown) {
+      setError(err instanceof Error ? err.message : 'Could not restore card.');
+    }
   };
 
   // Lot location change
@@ -893,6 +943,33 @@ export const CollectionView: React.FC = () => {
         )}
       </div>
 
+      {/* Undo Lot Removal Banner */}
+      {undoRemovedLot && (
+        <div
+          className="note"
+          role="status"
+          style={{
+            display: 'flex',
+            alignItems: 'center',
+            justifyContent: 'space-between',
+            margin: '8px 0',
+          }}
+        >
+          <span>
+            Removed <b>{undoRemovedLot.cardName}</b> from your collection.
+          </span>
+          <button
+            type="button"
+            className="btn"
+            onClick={() => {
+              void handleUndoRemoveLot();
+            }}
+          >
+            Undo
+          </button>
+        </div>
+      )}
+
       {/* Error Note */}
       {error && (
         <div className="note e" role="alert">
@@ -1110,32 +1187,70 @@ export const CollectionView: React.FC = () => {
                           return (
                             <tr key={lot.id} className="lot">
                               <td className="num">
-                                <span className="st">
-                                  <button
-                                    type="button"
-                                    aria-label={`Remove one copy: ${what}`}
-                                    title="Remove one copy"
-                                    disabled={lot.quantity <= 1}
-                                    onClick={() => {
-                                      handleLotQuantityDelta(lot, -1);
+                                {confirmDeleteLotId === lot.id ? (
+                                  <span
+                                    style={{
+                                      display: 'inline-flex',
+                                      gap: 4,
+                                      alignItems: 'center',
                                     }}
                                   >
-                                    −
-                                  </button>
-                                  <b>{lot.quantity}</b>
-                                  <button
-                                    type="button"
-                                    aria-label={`Add one copy: ${what}`}
-                                    title="Add one copy"
-                                    onClick={() => {
-                                      handleLotQuantityDelta(lot, 1);
-                                    }}
-                                  >
-                                    +
-                                  </button>
-                                </span>
+                                    <button
+                                      type="button"
+                                      className="btn dng"
+                                      onClick={() => {
+                                        void handleExecuteDelete(lot);
+                                      }}
+                                      aria-label={`Confirm removing ${what}`}
+                                    >
+                                      Remove
+                                    </button>
+                                    <button
+                                      type="button"
+                                      className="btn"
+                                      onClick={() => {
+                                        setConfirmDeleteLotId(null);
+                                      }}
+                                    >
+                                      Cancel
+                                    </button>
+                                  </span>
+                                ) : (
+                                  <span className="st">
+                                    <button
+                                      type="button"
+                                      aria-label={`Remove one copy: ${what}`}
+                                      title={
+                                        lot.quantity === 1
+                                          ? 'Remove from collection'
+                                          : 'Remove one copy'
+                                      }
+                                      onClick={() => {
+                                        handleLotQuantityDelta(lot, -1);
+                                      }}
+                                    >
+                                      −
+                                    </button>
+                                    <b>{lot.quantity}</b>
+                                    <button
+                                      type="button"
+                                      aria-label={`Add one copy: ${what}`}
+                                      title="Add one copy"
+                                      onClick={() => {
+                                        handleLotQuantityDelta(lot, 1);
+                                      }}
+                                    >
+                                      +
+                                    </button>
+                                  </span>
+                                )}
                               </td>
                               <td>
+                                {confirmDeleteLotId === lot.id && (
+                                  <div className="bad" style={{ marginBottom: 4 }}>
+                                    Remove {card.name} from your collection?
+                                  </div>
+                                )}
                                 <span>{printingDesc}</span>
                                 {lot.importedQuantity !== null &&
                                   lot.importedQuantity !== lot.quantity && (
@@ -1307,32 +1422,68 @@ export const CollectionView: React.FC = () => {
                   return (
                     <tr key={lot.id}>
                       <td className="num">
-                        <span className="st">
-                          <button
-                            type="button"
-                            aria-label={`Remove one copy: ${what}`}
-                            title="Remove one copy"
-                            disabled={lot.quantity <= 1}
-                            onClick={() => {
-                              handleLotQuantityDelta(lot, -1);
+                        {confirmDeleteLotId === lot.id ? (
+                          <span
+                            style={{
+                              display: 'inline-flex',
+                              gap: 4,
+                              alignItems: 'center',
                             }}
                           >
-                            −
-                          </button>
-                          <b>{lot.quantity}</b>
-                          <button
-                            type="button"
-                            aria-label={`Add one copy: ${what}`}
-                            title="Add one copy"
-                            onClick={() => {
-                              handleLotQuantityDelta(lot, 1);
-                            }}
-                          >
-                            +
-                          </button>
-                        </span>
+                            <button
+                              type="button"
+                              className="btn dng"
+                              onClick={() => {
+                                void handleExecuteDelete(lot);
+                              }}
+                              aria-label={`Confirm removing ${what}`}
+                            >
+                              Remove
+                            </button>
+                            <button
+                              type="button"
+                              className="btn"
+                              onClick={() => {
+                                setConfirmDeleteLotId(null);
+                              }}
+                            >
+                              Cancel
+                            </button>
+                          </span>
+                        ) : (
+                          <span className="st">
+                            <button
+                              type="button"
+                              aria-label={`Remove one copy: ${what}`}
+                              title={
+                                lot.quantity === 1 ? 'Remove from collection' : 'Remove one copy'
+                              }
+                              onClick={() => {
+                                handleLotQuantityDelta(lot, -1);
+                              }}
+                            >
+                              −
+                            </button>
+                            <b>{lot.quantity}</b>
+                            <button
+                              type="button"
+                              aria-label={`Add one copy: ${what}`}
+                              title="Add one copy"
+                              onClick={() => {
+                                handleLotQuantityDelta(lot, 1);
+                              }}
+                            >
+                              +
+                            </button>
+                          </span>
+                        )}
                       </td>
                       <td>
+                        {confirmDeleteLotId === lot.id && (
+                          <div className="bad" style={{ marginBottom: 4 }}>
+                            Remove {lot.printing.name} from your collection?
+                          </div>
+                        )}
                         <span>{lot.printing.name}</span>
                         <div className="sm">
                           {finishText} · {condText} ·{' '}
