@@ -189,29 +189,36 @@ export const api = {
     return res.formats;
   },
 
-  async searchCards(params: {
-    q?: string | undefined;
-    format?: string | undefined;
-    extras?: boolean | undefined;
-    limit?: number | undefined;
-    offset?: number | undefined;
-    include?: 'printings' | undefined;
-  }): Promise<{ cards: CardSummary[]; hasMore: boolean; fuzzy: boolean }> {
+  async searchCards(
+    params: {
+      q?: string | undefined;
+      format?: string | undefined;
+      extras?: boolean | undefined;
+      limit?: number | undefined;
+      offset?: number | undefined;
+      include?: 'printings' | undefined;
+    },
+    options?: { signal?: AbortSignal },
+  ): Promise<{ cards: CardSummary[]; hasMore: boolean; fuzzy: boolean }> {
     const sp = new URLSearchParams();
     if (params.q) sp.set('q', params.q);
     if (params.format) sp.set('format', params.format);
     if (params.extras !== undefined) sp.set('extras', String(params.extras));
     if (params.include) sp.set('include', params.include);
     if (params.limit) sp.set('limit', String(params.limit));
-    if (params.offset) sp.set('offset', String(params.offset));
+    if (params.offset !== undefined) sp.set('offset', String(params.offset));
 
     return request<{ cards: CardSummary[]; hasMore: boolean; fuzzy: boolean }>(
       `/api/v1/catalog/cards?${sp.toString()}`,
+      options,
     );
   },
 
-  async getCard(oracleId: string): Promise<{ card: CardDetail }> {
-    return request<{ card: CardDetail }>(`/api/v1/catalog/cards/${oracleId}`);
+  async getCard(
+    oracleId: string,
+    options?: { signal?: AbortSignal },
+  ): Promise<{ card: CardDetail }> {
+    return request<{ card: CardDetail }>(`/api/v1/catalog/cards/${oracleId}`, options);
   },
 
   async getPrintings(oracleId: string): Promise<{ printings: Printing[] }> {

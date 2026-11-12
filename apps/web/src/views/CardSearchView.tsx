@@ -1,6 +1,31 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { api, type CardDetail, type CardSummary, type Printing } from '../api/client';
 
+const FORMAT_LABELS: Record<string, string> = {
+  legacy: 'Legacy',
+  modern: 'Modern',
+  standard: 'Standard',
+  commander: 'Commander',
+  vintage: 'Vintage',
+  pioneer: 'Pioneer',
+  pauper: 'Pauper',
+};
+
+const formatLegality = (leg: string): string => {
+  switch (leg) {
+    case 'legal':
+      return 'Legal';
+    case 'not_legal':
+      return 'Not legal';
+    case 'banned':
+      return 'Banned';
+    case 'restricted':
+      return 'Restricted';
+    default:
+      return leg.replace(/_/g, ' ');
+  }
+};
+
 export const CardSearchView: React.FC = () => {
   const [query, setQuery] = useState('');
   const [format, setFormat] = useState('');
@@ -9,6 +34,7 @@ export const CardSearchView: React.FC = () => {
   const [formats, setFormats] = useState<string[]>([]);
   const [cards, setCards] = useState<CardSummary[]>([]);
   const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [fuzzy, setFuzzy] = useState(false);
   const [hasMore, setHasMore] = useState(false);
@@ -23,6 +49,10 @@ export const CardSearchView: React.FC = () => {
   const [previewCardName, setPreviewCardName] = useState<string>('');
 
   const searchInputRef = useRef<HTMLInputElement>(null);
+  const searchGenRef = useRef(0);
+  const searchAbortRef = useRef<AbortController | null>(null);
+  const expandedOracleIdRef = useRef<string | null>(null);
+  const detailAbortRef = useRef<AbortController | null>(null);
 
   // Load available formats
   useEffect(() => {
@@ -60,16 +90,38 @@ export const CardSearchView: React.FC = () => {
     fmtVal: string = format,
     extVal: boolean = extras,
   ) => {
+    if (searchAbortRef.current) {
+      searchAbortRef.current.abort();
+    }
+    const ac = new AbortController();
+    searchAbortRef.current = ac;
+    const currentGen = ++searchGenRef.current;
+
+    // Reset expansion state for new search
+    setExpandedOracleId(null);
+    setExpandedDetail(null);
+    expandedOracleIdRef.current = null;
+    if (detailAbortRef.current) {
+      detailAbortRef.current.abort();
+      detailAbortRef.current = null;
+    }
+
     setLoading(true);
     setError(null);
     try {
-      const res = await api.searchCards({
-        q: qVal.trim() || undefined,
-        format: fmtVal || undefined,
-        extras: extVal,
-        include: 'printings',
-        limit: 20,
-      });
+      const res = await api.searchCards(
+        {
+          q: qVal.trim() || undefined,
+          format: fmtVal || undefined,
+          extras: extVal,
+          include: 'printings',
+          limit: 20,
+        },
+        { signal: ac.signal },
+      );
+      if (searchGenRef.current !== currentGen) {
+        return;
+      }
       setCards(res.cards);
       setFuzzy(res.fuzzy);
       setHasMore(res.hasMore);
@@ -84,10 +136,50 @@ export const CardSearchView: React.FC = () => {
         }
       }
     } catch (err: unknown) {
+      if (searchGenRef.current !== currentGen) {
+        return;
+      }
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       setError(err instanceof Error ? err.message : 'Search failed.');
       setCards([]);
     } finally {
-      setLoading(false);
+      if (searchGenRef.current === currentGen) {
+        setLoading(false);
+      }
+    }
+  };
+
+  // Load more cards for pagination
+  const loadMore = async () => {
+    if (loading || loadingMore || !hasMore) return;
+    setLoadingMore(true);
+    setError(null);
+    const currentGen = searchGenRef.current;
+    try {
+      const res = await api.searchCards({
+        q: query.trim() || undefined,
+        format: format || undefined,
+        extras,
+        include: 'printings',
+        limit: 20,
+        offset: cards.length,
+      });
+      if (searchGenRef.current !== currentGen) {
+        return;
+      }
+      setCards((prev) => [...prev, ...res.cards]);
+      setHasMore(res.hasMore);
+    } catch (err: unknown) {
+      if (searchGenRef.current !== currentGen) {
+        return;
+      }
+      setError(err instanceof Error ? err.message : 'Failed to load more cards.');
+    } finally {
+      if (searchGenRef.current === currentGen) {
+        setLoadingMore(false);
+      }
     }
   };
 
@@ -103,16 +195,34 @@ export const CardSearchView: React.FC = () => {
 
   // Load details when a card is expanded
   const toggleExpand = async (c: CardSummary) => {
-    if (expandedOracleId === c.oracleId) {
+    if (expandedOracleIdRef.current === c.oracleId) {
+      expandedOracleIdRef.current = null;
+      if (detailAbortRef.current) {
+        detailAbortRef.current.abort();
+        detailAbortRef.current = null;
+      }
       setExpandedOracleId(null);
       setExpandedDetail(null);
       return;
     }
 
-    setExpandedOracleId(c.oracleId);
+    if (detailAbortRef.current) {
+      detailAbortRef.current.abort();
+    }
+    const ac = new AbortController();
+    detailAbortRef.current = ac;
+
+    const targetOracleId = c.oracleId;
+    expandedOracleIdRef.current = targetOracleId;
+    setExpandedOracleId(targetOracleId);
+    setExpandedDetail(null);
     setDetailLoading(true);
+
     try {
-      const res = await api.getCard(c.oracleId);
+      const res = await api.getCard(targetOracleId, { signal: ac.signal });
+      if (expandedOracleIdRef.current !== targetOracleId) {
+        return;
+      }
       setExpandedDetail(res.card);
       if (res.card.printings && res.card.printings.length > 0) {
         const p0 = res.card.printings[0];
@@ -121,10 +231,18 @@ export const CardSearchView: React.FC = () => {
           setPreviewCardName(res.card.name);
         }
       }
-    } catch {
+    } catch (err: unknown) {
+      if (expandedOracleIdRef.current !== targetOracleId) {
+        return;
+      }
+      if (err instanceof DOMException && err.name === 'AbortError') {
+        return;
+      }
       setExpandedDetail(null);
     } finally {
-      setDetailLoading(false);
+      if (expandedOracleIdRef.current === targetOracleId) {
+        setDetailLoading(false);
+      }
     }
   };
 
@@ -156,7 +274,7 @@ export const CardSearchView: React.FC = () => {
         <span className="meta">
           {loading
             ? 'Searching…'
-            : `${cards.length} card${cards.length === 1 ? '' : 's'}${hasMore ? '+' : ''} found`}
+            : `${cards.length}${hasMore ? '+' : ''} card${cards.length === 1 && !hasMore ? '' : 's'} found`}
         </span>
       </div>
 
@@ -354,7 +472,8 @@ export const CardSearchView: React.FC = () => {
                                               key={fmtKey}
                                               className={`tag ${leg === 'legal' ? 'legal' : leg === 'banned' ? 'banned' : leg === 'restricted' ? 'restricted' : ''}`}
                                             >
-                                              {fmtKey}: {leg}
+                                              {FORMAT_LABELS[fmtKey] ?? fmtKey}:{' '}
+                                              {formatLegality(leg)}
                                             </span>
                                           );
                                         })}
@@ -450,6 +569,21 @@ export const CardSearchView: React.FC = () => {
                 })}
               </tbody>
             </table>
+          )}
+
+          {hasMore && !loading && cards.length > 0 && (
+            <div style={{ padding: '12px 0', textAlign: 'center' }}>
+              <button
+                type="button"
+                className="btn"
+                onClick={() => {
+                  void loadMore();
+                }}
+                disabled={loadingMore}
+              >
+                {loadingMore ? 'Loading more cards…' : 'Load more cards'}
+              </button>
+            </div>
           )}
         </div>
 

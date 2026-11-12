@@ -260,20 +260,23 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
     if (path.startsWith('/api/v1/catalog/cards/')) {
       const oracleId = path.split('/')[5];
       const card = SAMPLE_CARDS.find((c) => c.oracleId === oracleId) ?? SAMPLE_CARDS[0];
+      const oracleText =
+        card?.name === 'Solitude'
+          ? 'Flash\nLifelink\nWhen Solitude enters the battlefield, exile up to one other target creature.'
+          : 'You may pay 1 life and exile a blue card from your hand rather than pay this spell’s mana cost.\nCounter target spell.';
       return route.fulfill({
         status: 200,
         contentType: 'application/json',
         body: JSON.stringify({
           card: {
             ...card,
-            oracleText:
-              'You may pay 1 life and exile a blue card from your hand rather than pay this spell’s mana cost.\nCounter target spell.',
+            oracleText,
             faces: [],
             legalities: {
               legacy: 'legal',
               vintage: 'legal',
               commander: 'legal',
-              modern: 'not_legal',
+              modern: card?.name === 'Solitude' ? 'legal' : 'not_legal',
             },
             withdrawn: false,
           },
