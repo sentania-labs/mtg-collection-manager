@@ -398,19 +398,8 @@ export async function changeLot(
 ): Promise<LotView> {
   await lockInventory(scope);
   const lot = await requireLot(scope, id);
-  const target: LotTarget = {
-    printingId: lot.printing.printingId,
-    finish: change.finish ?? lot.finish,
-    condition: change.condition ?? lot.condition,
-    language: change.language ?? lot.language,
-    locationId: change.locationId === undefined ? (lot.location?.id ?? null) : change.locationId,
-  };
-  const same =
-    target.finish === lot.finish &&
-    target.condition === lot.condition &&
-    target.language === lot.language &&
-    target.locationId === (lot.location?.id ?? null);
-  if (same) return lot;
+  const { target, moves } = targetOf(lot, change);
+  if (!moves) return lot;
   if (lot.quantity === 0) throw conflict('That lot is empty: there are no cards to move.');
   await checkTarget(scope, target);
 
@@ -443,6 +432,78 @@ export async function changeLot(
   await changeQuantity(scope, id, -lot.quantity, 'move');
   await changeQuantity(scope, twin.id, lot.quantity, 'move');
   return requireLot(scope, twin.id);
+}
+
+/** What a change would make of a lot, and whether that differs from what it is. */
+function targetOf(lot: LotView, change: LotChange): { target: LotTarget; moves: boolean } {
+  const target: LotTarget = {
+    printingId: lot.printing.printingId,
+    finish: change.finish ?? lot.finish,
+    condition: change.condition ?? lot.condition,
+    language: change.language ?? lot.language,
+    locationId: change.locationId === undefined ? (lot.location?.id ?? null) : change.locationId,
+  };
+  const moves =
+    target.finish !== lot.finish ||
+    target.condition !== lot.condition ||
+    target.language !== lot.language ||
+    target.locationId !== (lot.location?.id ?? null);
+  return { target, moves };
+}
+
+/**
+ * Applies a request that may carry a new quantity, a change of what the lot
+ * is or where it is kept, or both. With both, the quantity is that of the lot
+ * the request names, and those cards are the ones that move.
+ *
+ * An emptied lot has no cards of its own to move, so refilling it with a move
+ * puts the restored cards straight where the request says. It must not go by
+ * way of the lot that has since taken the emptied lot's old place: those are
+ * other cards, and they, and any identified copies among them, stay as and
+ * where they are.
+ */
+export async function updateLot(
+  scope: ActorScope,
+  id: string,
+  quantity: number | undefined,
+  change: LotChange,
+): Promise<LotView> {
+  await lockInventory(scope);
+  const lot = await requireLot(scope, id);
+  const { target, moves } = targetOf(lot, change);
+  if (quantity === undefined) return changeLot(scope, id, change);
+  // Nothing moves, or nothing is left to move.
+  if (!moves || quantity === 0) return setLotQuantity(scope, id, quantity);
+  if (lot.quantity > 0) {
+    await setLotQuantity(scope, id, quantity);
+    return changeLot(scope, id, change);
+  }
+
+  // Refilling an emptied lot somewhere else, or as something else.
+  await checkTarget(scope, target);
+  const there = await findActiveLot(scope, target);
+  if (there) {
+    if (there.quantity + quantity > MAX_LOT_QUANTITY) {
+      throw invalid(`A lot holds at most ${MAX_LOT_QUANTITY} cards.`);
+    }
+    await changeQuantity(scope, there.id, quantity, 'adjust');
+    return requireLot(scope, there.id);
+  }
+  // Nothing of the kind is there: the emptied lot itself becomes it.
+  await scope.trx
+    .updateTable('inventory_lot')
+    .set({
+      finish: target.finish,
+      condition: target.condition,
+      language: target.language,
+      location_id: target.locationId,
+      updated_at: sql<Date>`now()`,
+    })
+    .where('owner_id', '=', scope.actor.userId)
+    .where('id', '=', id)
+    .execute();
+  await changeQuantity(scope, id, quantity, 'adjust');
+  return requireLot(scope, id);
 }
 
 /**

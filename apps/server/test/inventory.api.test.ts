@@ -397,6 +397,72 @@ describe('inventory API', () => {
       });
     });
 
+    it('leave the lot that took an emptied lot’s place alone when that lot is refilled elsewhere', async () => {
+      const here = await api.addLocation('Refill here');
+      const elsewhere = await api.addLocation('Refill elsewhere');
+      const card = {
+        printingId: printing('Bruna, the Fading Light', 'emn', '15'),
+        finish: 'nonfoil',
+      };
+      // A is emptied; five of the same cards then start B in A's old place.
+      const a = await api.add({ ...card, locationId: here.id, quantity: 1 });
+      await api.patchLot(a.id, { quantity: 0 });
+      const b = await api.add({ ...card, locationId: here.id, quantity: 5 });
+      expect(b.id).not.toBe(a.id);
+      const copy = await api.call<{ copy: Copy }>(
+        'POST',
+        `/collection/lots/${b.id}/copies`,
+        { label: 'Stays put' },
+        201,
+      );
+
+      // Two are restored to A, somewhere else.
+      const restored = await api.patchLot(a.id, { quantity: 2, locationId: elsewhere.id });
+      expect(restored).toMatchObject({
+        id: a.id,
+        quantity: 2,
+        copies: 0,
+        location: { name: 'Refill elsewhere' },
+      });
+      // B keeps its five, its place, and its identified copy.
+      expect(await api.lot(b.id)).toMatchObject({
+        quantity: 5,
+        copies: 1,
+        condition: 'NM',
+        location: { name: 'Refill here' },
+      });
+      expect(
+        (await api.call<{ copy: Copy }>('GET', `/collection/copies/${copy.copy.id}`)).copy.lotId,
+      ).toBe(b.id);
+      expect((await api.ledger(b.id)).map((e) => [e.reason, e.delta])).toEqual([['add', 5]]);
+      expect((await api.ledger(a.id)).map((e) => [e.reason, e.delta])).toEqual([
+        ['adjust', 2],
+        ['adjust', -1],
+        ['add', 1],
+      ]);
+    });
+
+    it('do the same when the refill comes with a condition, and join a lot already at the destination', async () => {
+      const here = await api.addLocation('Twin here');
+      const card = {
+        printingId: printing('Gisela, the Broken Blade', 'emn', '28'),
+        finish: 'nonfoil',
+      };
+      const a = await api.add({ ...card, locationId: here.id, quantity: 1 });
+      await api.patchLot(a.id, { quantity: 0 });
+      const b = await api.add({ ...card, locationId: here.id, quantity: 5 });
+      // Three more of the same cards are already there in played condition.
+      const played = await api.add({ ...card, locationId: here.id, condition: 'MP', quantity: 3 });
+
+      const restored = await api.patchLot(a.id, { quantity: 2, condition: 'MP' });
+      expect(restored).toMatchObject({ id: played.id, quantity: 5, condition: 'MP' });
+      expect(await api.lot(b.id)).toMatchObject({ quantity: 5, condition: 'NM' });
+      expect((await api.lot(a.id)).quantity).toBe(0);
+      // A finish the printing was never made in is still refused, and nothing changes.
+      await api.fails('PATCH', `/collection/lots/${a.id}`, { quantity: 1, finish: 'etched' }, 400);
+      expect((await api.lot(a.id)).quantity).toBe(0);
+    });
+
     it('answer 404 for a lot that does not exist', async () => {
       const nobody = '00000000-0000-4000-8000-000000000000';
       await api.fails('GET', `/collection/lots/${nobody}`, undefined, 404);

@@ -50,7 +50,9 @@ the unique constraint, it would stand in the way of a move, a merge, or the
 removal of its location; left out of the index, it is history and nothing
 more. Setting a quantity on an emptied lot brings it back, unless the same
 cards have since been added to that place again, in which case they join
-those.
+those. Refilling an emptied lot and moving it in one request puts the
+restored cards where the request says, and leaves alone the lot that has
+since taken its old place.
 
 Changing what a whole lot is, or where it is kept, updates the lot in place.
 When the account already holds the same cards there, the two lots become one:

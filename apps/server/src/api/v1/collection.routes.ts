@@ -12,7 +12,7 @@ import {
   type CollectionColor,
 } from '../../inventory/collection.js';
 import { createCopy, deleteCopy, getCopy, listCopies, updateCopy } from '../../inventory/copies.js';
-import { addCards, changeLot, getLot, listLedger, setLotQuantity } from '../../inventory/lots.js';
+import { addCards, getLot, listLedger, updateLot } from '../../inventory/lots.js';
 import { invalid, notFound } from '../../platform/errors.js';
 import type { ApiContext } from '../app.js';
 import { requireAuth, signedIn } from '../auth.js';
@@ -249,7 +249,7 @@ export const collectionRoutes =
           tags: ['collection'],
           summary: 'Change how many cards a lot holds, what they are, or where they are kept',
           description:
-            'A quantity of 0 empties the lot; it stays, as the record of what was there, and a later quantity brings it back. Changing the finish, condition, language or location moves the whole lot. When you already hold the same cards there, the two lots become one and the lot returned is the one that was there, so its id may differ from the one asked for. A request with both sets the quantity of the lot it names first, and then moves it.',
+            'A quantity of 0 empties the lot; it stays, as the record of what was there, and a later quantity brings it back. Changing the finish, condition, language or location moves the whole lot. When you already hold the same cards there, the two lots become one and the lot returned is the one that was there, so its id may differ from the one asked for. A request with both sets the quantity of the lot it names, and those are the cards that move: refilling an emptied lot somewhere else puts the restored cards there and leaves alone any lot that has since taken its old place.',
           params: idParams,
           body: z.object({
             quantity: z.number().int().min(0).max(MAX_LOT_QUANTITY).optional(),
@@ -263,15 +263,9 @@ export const collectionRoutes =
       },
       async (request) => {
         const { quantity, ...change } = request.body;
-        const lot = await context.db.withActor(requireAuth(request).actor, async (scope) => {
-          // The quantity is that of the lot the request names. Set after a
-          // move that joined another lot, it would overwrite that lot's cards.
-          const sized =
-            quantity === undefined
-              ? request.params.id
-              : (await setLotQuantity(scope, request.params.id, quantity)).id;
-          return changeLot(scope, sized, change);
-        });
+        const lot = await context.db.withActor(requireAuth(request).actor, (scope) =>
+          updateLot(scope, request.params.id, quantity, change),
+        );
         return { lot };
       },
     );
