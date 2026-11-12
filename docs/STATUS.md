@@ -186,7 +186,7 @@ card data sync schedule and its hour, and the image cache size limit.
   ADR 0004 were taken against the 27-card sample.
 - **Moving part of a lot** takes two requests: a new quantity, and an add.
 - **"In decks"** on the collection screen waits for decks (M4).
-- **No screens.**
+- **Inventory screens not built.** The collection and import screens in the mockup are still to come.
 
 ## Open product decisions
 
