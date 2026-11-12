@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Starts the Compose stack from a clean slate, the way an operator would, and
 # checks that it actually works: healthy, ready, first administrator can sign
-# in, the worker runs, card data loads and is searchable, and a restart keeps
-# the data. Every secret is generated for this run.
+# in, the worker runs, card data loads and is searchable, a collection export
+# imports, undoes and re-imports, and a restart keeps the data. Every secret is
+# generated for this run.
 #
 # Nothing here contacts Scryfall. The scheduled card data sync is turned off
 # before the worker starts, and the card data is the sample the tests use.
@@ -144,6 +145,55 @@ curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/catalog/
   grep --quiet '"printings":188'
 expect_status 401 "${base}/api/v1/catalog/cards?q=force"
 
+step "a collection export previews, commits, undoes and re-imports without duplicates"
+# Requests as the signed-in administrator: method, path, and a JSON body if there is one.
+api() {
+  local method="$1" path="$2"
+  shift 2
+  if [ "$#" -gt 0 ]; then set -- --header 'content-type: application/json' --data "$1"; fi
+  curl --silent --show-error --cookie "${cookies}" --request "${method}" "$@" "${base}/api/v1${path}"
+}
+# The id of the thing a response describes: {"import":{"id":"…  or  {"location":{"id":"…
+id_of() { sed --quiet 's/^{"[a-z]*":{"id":"\([0-9a-f-]*\)".*/\1/p'; }
+
+# A ManaBox export, cut down: one card in two printings, a line that names no
+# printing, and a misspelt name.
+export_file='Name,Set code,Collector number,Foil,Quantity,Condition,Language\nForce of Will,ALL,28,normal,2,near_mint,en\nForce of Will,EMA,49,foil,1,light_played,en\nNull Rod,WTH,154,normal,3,near_mint,en\nForce of Negation,,,normal,1,near_mint,en\nForce of Wil,ALL,28,normal,1,near_mint,en'
+location_id="$(api POST /locations '{"name":"Smoke box","kind":"box"}' | id_of)"
+test -n "${location_id}"
+import_body() { printf '{"text":"%s","filename":"smoke.csv","locationId":"%s","mode":"%s"}' "${export_file}" "${location_id}" "$1"; }
+
+api POST /imports "$(import_body add)" >"${workdir}/preview.json"
+grep --quiet '"format":"manabox"' "${workdir}/preview.json"
+grep --quiet '"new":3,"merge":0,"unchanged":0,"combined":0,"needsPrinting":1,"problem":1' "${workdir}/preview.json"
+grep --quiet '"collectionBefore":0,"collectionAfter":6' "${workdir}/preview.json"
+import_id="$(id_of <"${workdir}/preview.json")"
+# A preview changes nothing.
+api GET /collection | grep --quiet '"collection":{"cards":0,'
+
+api POST "/imports/${import_id}/commit" | grep --quiet '"number":1,"status":"committed"'
+api GET /collection | grep --quiet '"collection":{"cards":6,"distinctCards":2,"printings":3,'
+api GET '/collection?q=force+of+w' | grep --quiet '"name":"Force of Will","typeLine":"Instant"'
+
+# The same file again, set to match: nothing to do, and the server says so.
+again_id="$(api POST /imports "$(import_body set)" | tee "${workdir}/again.json" | id_of)"
+grep --quiet '"lotsChanged":0' "${workdir}/again.json"
+expect_status 409 --cookie "${cookies}" --request POST "${base}/api/v1/imports/${again_id}/commit"
+# The same file again, to add: refused, because it would count the cards twice.
+twice_id="$(api POST /imports "$(import_body add)" | id_of)"
+api POST "/imports/${twice_id}/commit" | grep --quiet '"code":"duplicate_import"'
+api GET /collection | grep --quiet '"collection":{"cards":6,'
+
+api POST "/imports/${import_id}/undo" | grep --quiet '"number":1,"status":"undone"'
+api GET /collection | grep --quiet '"collection":{"cards":0,'
+# The preview waiting to add the file again was made before the undo. It no
+# longer says what would happen, so it is refreshed and handed back, not applied.
+api POST "/imports/${twice_id}/commit" | grep --quiet '"code":"preview_changed"'
+api GET /collection | grep --quiet '"collection":{"cards":0,'
+# Undone, the file is new again. This import stays, for the backup below.
+api POST "/imports/${twice_id}/commit" | grep --quiet '"number":2,"status":"committed"'
+api GET /collection | grep --quiet '"collection":{"cards":6,'
+
 step "a restart keeps accounts and sessions, and does not provision again"
 compose restart app
 compose up --detach --wait --wait-timeout 120
@@ -154,7 +204,7 @@ compose logs --no-color --no-log-prefix app >"${workdir}/app.log"
 grep --quiet '"msg":"an administrator already exists' "${workdir}/app.log"
 
 step "the same image runs the migration commands, and will not revert without --yes"
-compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2\]'
+compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2,3\]'
 if compose run --rm --no-TTY app migrate down --to 0 >"${workdir}/down.log" 2>&1; then
   echo "migrate down ran without --yes" >&2
   exit 1
@@ -166,10 +216,12 @@ curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/me" |
 # What each table holds, read as the bundled server's superuser.
 row_counts() {
   compose exec --no-TTY db psql --username arcana --dbname "$1" --tuples-only --no-align --command "
-    SELECT format('users=%s sessions=%s settings=%s audit=%s printings=%s',
+    SELECT format('users=%s sessions=%s settings=%s audit=%s printings=%s locations=%s lots=%s ledger=%s imports=%s',
       (SELECT count(*) FROM app_user), (SELECT count(*) FROM session),
       (SELECT count(*) FROM app_setting), (SELECT count(*) FROM audit_event),
-      (SELECT count(*) FROM printing))"
+      (SELECT count(*) FROM printing), (SELECT count(*) FROM location),
+      (SELECT count(*) FROM inventory_lot), (SELECT count(*) FROM inventory_ledger),
+      (SELECT count(*) FROM import_batch))"
 }
 
 # Restores a dump into a new database owned by, and restored as, the given role.
@@ -211,7 +263,7 @@ GRANT pg_read_all_data TO arcana_backup;
 SQL
 compose run --rm --no-TTY \
   --env "DATABASE_URL=postgres://own_arcana:${owner_password}@db:5432/own_arcana" \
-  app migrate up | grep --quiet '"applied":\[1,2\]'
+  app migrate up | grep --quiet '"applied":\[1,2,3\]'
 compose exec --no-TTY db psql --quiet --set ON_ERROR_STOP=1 --username arcana --dbname own_arcana <<'SQL'
 INSERT INTO app_user (username, role, password_hash) VALUES ('backup-check', 'admin', 'not-a-hash');
 INSERT INTO session (owner_id, token_hash, expires_at)
@@ -219,6 +271,7 @@ INSERT INTO session (owner_id, token_hash, expires_at)
 INSERT INTO app_setting (key, value, updated_by)
   SELECT 'session.lifetime_hours', '24', id FROM app_user;
 INSERT INTO audit_event (actor_id, action) SELECT id, 'backup.check' FROM app_user;
+INSERT INTO location (owner_id, name) SELECT id, 'Backup check' FROM app_user;
 SQL
 
 if compose exec --no-TTY db pg_dump --username own_arcana own_arcana \
@@ -231,8 +284,9 @@ grep --quiet 'row-level security' "${workdir}/owner.err"
 compose exec --no-TTY db pg_dump --username arcana_backup own_arcana >"${workdir}/own.sql"
 restore_as own_arcana restored_own "${workdir}/own.sql"
 row_counts own_arcana
-test "$(row_counts own_arcana)" = "users=1 sessions=1 settings=1 audit=1 printings=0"
-test "$(row_counts restored_own)" = "users=1 sessions=1 settings=1 audit=1 printings=0"
+own_rows="users=1 sessions=1 settings=1 audit=1 printings=0 locations=1 lots=0 ledger=0 imports=0"
+test "$(row_counts own_arcana)" = "${own_rows}"
+test "$(row_counts restored_own)" = "${own_rows}"
 # The restored tables belong to the owning role and are still protected.
 test "$(compose exec --no-TTY db psql --username arcana --dbname restored_own --tuples-only --no-align --command "
   SELECT count(*) FROM pg_class

@@ -18,7 +18,36 @@ import {
   setPassword,
   updateUserStanding,
 } from '../src/identity/users.js';
+import { queryCollection } from '../src/inventory/collection.js';
+import {
+  createCopy,
+  deleteCopy,
+  getCopy,
+  listCopies,
+  updateCopy,
+} from '../src/inventory/copies.js';
+import {
+  commitImport,
+  discardImport,
+  fixImportRow,
+  getImport,
+  listImportRows,
+  listImports,
+  previewImport,
+  rowCandidateCards,
+  undoImport,
+  updateImport,
+} from '../src/inventory/imports.js';
+import {
+  createLocation,
+  deleteLocation,
+  listLocations,
+  updateLocation,
+} from '../src/inventory/locations.js';
+import { addCards, changeLot, getLot, listLedger, setLotQuantity } from '../src/inventory/lots.js';
 import { startTestApp, type TestApp } from './support/app.js';
+import { loadSample, sampleCards } from './support/catalog.js';
+import { printingFinder } from './support/inventory.js';
 import {
   asForeignInstallation,
   checkTableProtection,
@@ -35,6 +64,8 @@ describe('ownership enforcement', () => {
   let admin: Actor;
   let alice: Actor;
   let bob: Actor;
+  let nullRod: string;
+  let forceOfWill: string;
 
   const newSession = (scope: ActorScope) =>
     createSession(scope, { tokenHash: randomBytes(32), lifetimeHours: 1 });
@@ -50,6 +81,10 @@ describe('ownership enforcement', () => {
 
   beforeAll(async () => {
     t = await startTestApp();
+    await loadSample(t.database);
+    const printing = printingFinder(await sampleCards());
+    nullRod = printing('Null Rod', 'wth', '154');
+    forceOfWill = printing('Force of Will', 'all', '28');
     const adminRow = await t.database.asOwner((client) =>
       client.query<{ id: string }>("SELECT id FROM app_user WHERE role = 'admin'"),
     );
@@ -138,6 +173,296 @@ describe('ownership enforcement', () => {
           sql`SELECT count(*) FROM session`.execute(s.trx),
         ),
       ).rejects.toThrow(/invalid input syntax for type uuid/);
+    });
+  });
+
+  describe('inventory tables', () => {
+    // A lot for the scope's actor, with the ledger row its quantity needs.
+    // Each caller names a condition of its own so the lots do not collide.
+    const seedLot = async (scope: ActorScope, condition: string, quantity: number) => {
+      const lot = await sql<{ id: string }>`
+        INSERT INTO inventory_lot (owner_id, printing_id, finish, condition, language, quantity)
+        VALUES (${scope.actor.userId}, ${nullRod}, 'nonfoil', ${condition}, 'en', ${quantity})
+        RETURNING id`.execute(scope.trx);
+      const id = lot.rows[0]?.id ?? '';
+      if (quantity === 0) return { id, ledgerId: '' };
+      const ledger = await sql<{ id: string }>`
+        INSERT INTO inventory_ledger (owner_id, lot_id, delta, reason)
+        VALUES (${scope.actor.userId}, ${id}, ${quantity}, 'add')
+        RETURNING id`.execute(scope.trx);
+      return { id, ledgerId: ledger.rows[0]?.id ?? '' };
+    };
+    const seedBatch = async (scope: ActorScope) =>
+      (
+        await sql<{ id: string }>`
+          INSERT INTO import_batch (owner_id, source_format, file_sha256, mode)
+          VALUES (${scope.actor.userId}, 'text', ${'a'.repeat(64)}, 'add')
+          RETURNING id`.execute(scope.trx)
+      ).rows[0]?.id ?? '';
+    const probe = (
+      table: string,
+      seed: (scope: ActorScope) => Promise<string>,
+      insertFor: (scope: ActorScope, ownerId: string) => Promise<unknown>,
+      deletable = true,
+    ) =>
+      t.database.asOwner((owner) =>
+        probeOwnerIsolation({ db: t.db, owner, table, alice, bob, seed, insertFor, deletable }),
+      );
+
+    it('location: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'location',
+        async (scope) =>
+          (
+            await sql<{ id: string }>`
+              INSERT INTO location (owner_id, name) VALUES (${scope.actor.userId}, 'Probe')
+              RETURNING id`.execute(scope.trx)
+          ).rows[0]?.id ?? '',
+        (scope, ownerId) =>
+          sql`INSERT INTO location (owner_id, name) VALUES (${ownerId}, 'Forged')`.execute(
+            scope.trx,
+          ),
+      );
+    });
+
+    it('inventory_lot: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'inventory_lot',
+        async (scope) => (await seedLot(scope, 'HP', 0)).id,
+        (scope, ownerId) =>
+          sql`INSERT INTO inventory_lot
+                (owner_id, printing_id, finish, condition, language, quantity)
+              VALUES (${ownerId}, ${nullRod}, 'nonfoil', 'DMG', 'en', 0)`.execute(scope.trx),
+        false,
+      );
+    });
+
+    it('inventory_ledger: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'inventory_ledger',
+        async (scope) => (await seedLot(scope, 'MP', 1)).ledgerId,
+        (scope, ownerId) =>
+          sql`INSERT INTO inventory_ledger (owner_id, lot_id, delta, reason)
+              SELECT ${ownerId}, l.id, 1, 'add' FROM inventory_lot l LIMIT 1`.execute(scope.trx),
+        false,
+      );
+    });
+
+    it('physical_copy: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'physical_copy',
+        async (scope) => {
+          const lot = await seedLot(scope, 'LP', 1);
+          const copy = await sql<{ id: string }>`
+            INSERT INTO physical_copy (owner_id, lot_id, label)
+            VALUES (${scope.actor.userId}, ${lot.id}, 'Probe')
+            RETURNING id`.execute(scope.trx);
+          return copy.rows[0]?.id ?? '';
+        },
+        (scope, ownerId) =>
+          sql`INSERT INTO physical_copy (owner_id, lot_id, label)
+              SELECT ${ownerId}, l.id, 'Forged' FROM inventory_lot l LIMIT 1`.execute(scope.trx),
+      );
+    });
+
+    it('import_batch: two accounts cannot read or write each other’s rows', async () => {
+      await probe('import_batch', seedBatch, (scope, ownerId) =>
+        sql`INSERT INTO import_batch (owner_id, source_format, file_sha256, mode)
+            VALUES (${ownerId}, 'text', ${'b'.repeat(64)}, 'add')`.execute(scope.trx),
+      );
+    });
+
+    it('import_row: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'import_row',
+        async (scope) => {
+          const batch = await seedBatch(scope);
+          const row = await sql<{ id: string }>`
+            INSERT INTO import_row (owner_id, batch_id, line_no, raw, status)
+            VALUES (${scope.actor.userId}, ${batch}, 1, '{}', 'problem')
+            RETURNING id`.execute(scope.trx);
+          return row.rows[0]?.id ?? '';
+        },
+        (scope, ownerId) =>
+          sql`INSERT INTO import_row (owner_id, batch_id, line_no, raw, status)
+              SELECT ${ownerId}, b.id, 99, '{}', 'problem' FROM import_batch b LIMIT 1`.execute(
+            scope.trx,
+          ),
+      );
+    });
+
+    it('cannot be counted or summed across accounts, by anyone', async () => {
+      for (const actor of [bob, admin]) {
+        const seen = await t.db.withActor(actor, (scope) =>
+          sql<{ lots: string; cards: string | null; owners: string }>`
+            SELECT count(*) AS lots, sum(quantity) AS cards, count(DISTINCT owner_id) AS owners
+              FROM inventory_lot WHERE owner_id <> ${actor.userId}`.execute(scope.trx),
+        );
+        expect(seen.rows[0]).toEqual({ lots: '0', cards: null, owners: '0' });
+      }
+    });
+  });
+
+  describe('inventory repository', () => {
+    // Everything Alice owns that has an id.
+    let location: string;
+    let lot: string;
+    let copy: string;
+    let preview: string;
+    let committed: string;
+    const notFound = /not found/;
+    const asBob = <T>(fn: (scope: ActorScope) => Promise<T>) => t.db.withActor(bob, fn);
+
+    beforeAll(async () => {
+      await t.db.withActor(alice, async (scope) => {
+        location = (
+          await createLocation(scope, { name: 'Alice’s binder', kind: 'binder', parentId: null })
+        ).id;
+        lot = (
+          await addCards(
+            scope,
+            {
+              printingId: forceOfWill,
+              finish: 'nonfoil',
+              condition: 'NM',
+              language: 'en',
+              locationId: location,
+            },
+            3,
+          )
+        ).lot.id;
+        copy = (await createCopy(scope, lot, { label: 'Signed', note: null })).id;
+      });
+      const text = { format: 'auto', filename: null, mode: 'add', locationId: null } as const;
+      committed = (
+        await t.db.withActor(alice, (scope) =>
+          previewImport(scope, { ...text, text: '2 Force of Negation (MH1) 52' }),
+        )
+      ).id;
+      await t.db.withActor(alice, (scope) =>
+        commitImport(scope, committed, { confirmDuplicate: false }),
+      );
+      preview = (
+        await t.db.withActor(alice, (scope) =>
+          previewImport(scope, { ...text, text: '1 Force of Negation\n1 Null Rod (WTH) 154' }),
+        )
+      ).id;
+    });
+
+    it('shows each actor only its own collection, locations and imports', async () => {
+      const query = { group: 'card', sort: 'name', dir: 'asc', limit: 50, offset: 0 } as const;
+      const alices = await t.db.withActor(alice, (scope) => queryCollection(scope, query));
+      expect(alices.cards.map((card) => card.name)).toContain('Force of Will');
+      for (const actor of [bob, admin]) {
+        const seen = await t.db.withActor(actor, (scope) => queryCollection(scope, query));
+        const names = seen.cards.map((card) => card.name);
+        expect(names).not.toContain('Force of Will');
+        expect(names).not.toContain('Force of Negation');
+        const locations = await t.db.withActor(actor, listLocations);
+        expect(locations.map((entry) => entry.id)).not.toContain(location);
+        const imports = await t.db.withActor(actor, (scope) =>
+          listImports(scope, { previews: true, limit: 200 }),
+        );
+        expect(imports.map((entry) => entry.id)).not.toContain(preview);
+        expect(imports.map((entry) => entry.id)).not.toContain(committed);
+      }
+    });
+
+    it('will not read another account’s lot, ledger, copies or import', async () => {
+      expect(await asBob((s) => getLot(s, lot))).toBeUndefined();
+      expect(await asBob((s) => listLedger(s, lot, 100))).toBeUndefined();
+      expect(await asBob((s) => listCopies(s, lot))).toBeUndefined();
+      expect(await asBob((s) => getCopy(s, copy))).toBeUndefined();
+      expect(await asBob((s) => getImport(s, preview))).toBeUndefined();
+      expect(
+        await asBob((s) => listImportRows(s, preview, { show: 'all', limit: 50, offset: 0 })),
+      ).toBeUndefined();
+      expect(await asBob((s) => rowCandidateCards(s, preview, 1))).toBeUndefined();
+      await expect(
+        asBob((s) =>
+          queryCollection(s, {
+            importId: committed,
+            group: 'card',
+            sort: 'name',
+            dir: 'asc',
+            limit: 50,
+            offset: 0,
+          }),
+        ),
+      ).rejects.toThrow(notFound);
+    });
+
+    it('will not change another account’s lot, copy or location', async () => {
+      await expect(asBob((s) => setLotQuantity(s, lot, 0))).rejects.toThrow(notFound);
+      await expect(asBob((s) => changeLot(s, lot, { condition: 'DMG' }))).rejects.toThrow(notFound);
+      await expect(asBob((s) => createCopy(s, lot, { label: 'x', note: null }))).rejects.toThrow(
+        notFound,
+      );
+      await expect(asBob((s) => updateCopy(s, copy, { label: 'Stolen' }))).rejects.toThrow(
+        notFound,
+      );
+      expect(await asBob((s) => deleteCopy(s, copy))).toBe(false);
+      await expect(asBob((s) => updateLocation(s, location, { name: 'Mine' }))).rejects.toThrow(
+        notFound,
+      );
+      await expect(asBob((s) => deleteLocation(s, location, null))).rejects.toThrow(notFound);
+
+      const after = await t.db.withActor(alice, (s) => getLot(s, lot));
+      expect(after).toMatchObject({
+        quantity: 3,
+        copies: 1,
+        condition: 'NM',
+        location: { name: 'Alice’s binder' },
+      });
+      expect((await t.db.withActor(alice, (s) => getCopy(s, copy)))?.label).toBe('Signed');
+    });
+
+    it('will not put an account’s own things in another account’s location', async () => {
+      const target = {
+        printingId: nullRod,
+        finish: 'nonfoil',
+        condition: 'NM',
+        language: 'en',
+        locationId: location,
+      } as const;
+      await expect(asBob((s) => addCards(s, target, 1))).rejects.toThrow(notFound);
+      await expect(
+        asBob((s) => createLocation(s, { name: 'Inside', kind: 'other', parentId: location })),
+      ).rejects.toThrow(notFound);
+      const text = { format: 'auto', filename: null, mode: 'add' } as const;
+      await expect(
+        asBob((s) => previewImport(s, { ...text, text: '1 Null Rod', locationId: location })),
+      ).rejects.toThrow(notFound);
+      const own = await asBob((s) =>
+        previewImport(s, { ...text, text: '1 Null Rod', locationId: null }),
+      );
+      await expect(asBob((s) => updateImport(s, own.id, { locationId: location }))).rejects.toThrow(
+        notFound,
+      );
+      const locations = await t.db.withActor(alice, listLocations);
+      expect(locations.find((entry) => entry.id === location)).toMatchObject({ lots: 1, cards: 3 });
+    });
+
+    it('will not fix, commit, undo or discard another account’s import', async () => {
+      await expect(asBob((s) => fixImportRow(s, preview, 2, { finish: 'foil' }))).rejects.toThrow(
+        notFound,
+      );
+      await expect(asBob((s) => updateImport(s, preview, { mode: 'set' }))).rejects.toThrow(
+        notFound,
+      );
+      await expect(
+        asBob((s) => commitImport(s, preview, { confirmDuplicate: true })),
+      ).rejects.toThrow(notFound);
+      await expect(asBob((s) => undoImport(s, committed))).rejects.toThrow(notFound);
+      await expect(asBob((s) => discardImport(s, preview))).rejects.toThrow(notFound);
+
+      expect(await t.db.withActor(alice, (s) => getImport(s, preview))).toMatchObject({
+        status: 'preview',
+        mode: 'add',
+      });
+      expect((await t.db.withActor(alice, (s) => getImport(s, committed)))?.status).toBe(
+        'committed',
+      );
     });
   });
 
@@ -334,7 +659,18 @@ describe('ownership enforcement', () => {
           for (const claimed of [alice.userId, admin.userId]) {
             await foreign.query('BEGIN');
             await foreign.query("SELECT set_config('app.user_id', $1, true)", [claimed]);
-            for (const table of ['app_user', 'session', 'app_setting', 'audit_event']) {
+            for (const table of [
+              'app_user',
+              'session',
+              'app_setting',
+              'audit_event',
+              'location',
+              'inventory_lot',
+              'physical_copy',
+              'inventory_ledger',
+              'import_batch',
+              'import_row',
+            ]) {
               const seen = await foreign.query<{ n: string }>(`SELECT count(*) AS n FROM ${table}`);
               expect(Number(seen.rows[0]?.n), `rows visible in ${table}`).toBe(0);
             }

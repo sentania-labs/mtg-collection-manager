@@ -153,8 +153,15 @@ location / {
     proxy_set_header Host              $host;
     proxy_set_header X-Forwarded-Proto $scheme;
     proxy_set_header X-Forwarded-For   $proxy_add_x_forwarded_for;
+    client_max_body_size 13m;
 }
 ```
+
+The last line is for importing a collection: the file travels in one request,
+of up to 12 MB. nginx stops a request at 1 MB unless told otherwise, and a
+large export then fails at the proxy with 413 before Arcana sees it. With the
+chart's ingress on ingress-nginx, the same thing is the annotation
+`nginx.ingress.kubernetes.io/proxy-body-size: 13m` under `ingress.annotations`.
 
 Do not trust any hops, or leave the port reachable, unless the proxy is the
 only way in: a client that reaches the server directly could then pick its own

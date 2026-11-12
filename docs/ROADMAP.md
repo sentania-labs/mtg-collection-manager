@@ -35,3 +35,4 @@ leaves room for each; none is built.
 - [ADR 0001: Technology stack](./adr/0001-stack.md)
 - [ADR 0002: Ownership enforcement](./adr/0002-ownership-enforcement.md)
 - [ADR 0003: Card catalog](./adr/0003-card-catalog.md)
+- [ADR 0004: Inventory and import](./adr/0004-inventory-and-import.md)

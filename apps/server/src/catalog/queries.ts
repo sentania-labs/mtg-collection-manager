@@ -270,6 +270,12 @@ async function printingsOf(db: Db, oracleIds: string[]): Promise<Map<string, Pri
   return byCard;
 }
 
+/** Every printing Scryfall still lists of each of several cards, newest first within a card. */
+export async function listPrintingsOfCards(db: Db, oracleIds: string[]): Promise<PrintingView[]> {
+  const byCard = await printingsOf(db, [...new Set(oracleIds)]);
+  return [...byCard.values()].flat();
+}
+
 export async function searchCards(db: Db, search: CardSearch): Promise<CardSearchResult> {
   const name = search.q === undefined ? undefined : foldCardName(search.q);
   // Something was typed, and none of it is a letter or a digit.

@@ -24,7 +24,7 @@ import { errorResponse, errors } from '../schemas.js';
 // Scryfall's ids. Any 8-4-4-4-12 hex id: they are not all version-4 UUIDs.
 const catalogId = z.guid();
 
-const printingSchema = z.object({
+export const printingSchema = z.object({
   printingId: catalogId,
   oracleId: catalogId,
   name: z.string(),
