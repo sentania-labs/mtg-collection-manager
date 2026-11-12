@@ -154,7 +154,7 @@ interface CandidateRow {
 }
 
 /** Cards by id, each with the printings Scryfall still lists. */
-async function loadCards(
+export async function loadCards(
   scope: ActorScope,
   oracleIds: readonly string[],
 ): Promise<Map<string, CandidateCard>> {
@@ -228,7 +228,7 @@ async function printingsById(
  * faces only the front one. Returns card ids by folded name. Where a real
  * card and a token or art card share a name, the real card is meant.
  */
-async function cardsByName(
+export async function cardsByName(
   scope: ActorScope,
   folded: readonly string[],
 ): Promise<Map<string, string[]>> {

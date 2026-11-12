@@ -1,5 +1,6 @@
 import type {
   Condition,
+  DeckZone,
   Finish,
   ImportFormat,
   ImportIssue,
@@ -12,6 +13,7 @@ import type {
   LineFix,
   LocationKind,
   ParsedLine,
+  RevisionKind,
   UserRole,
 } from '@arcana/domain';
 import type { ColumnType, Generated } from 'kysely';
@@ -289,6 +291,62 @@ export interface ImportRowTable {
   delta: ColumnType<number, number | undefined, number>;
 }
 
+// ---------------------------------------------------------------------------
+// Decks and their history. Owner-scoped, like inventory.
+// ---------------------------------------------------------------------------
+
+export interface DeckTable {
+  id: Generated<string>;
+  owner_id: string;
+  name: string;
+  /** Scryfall's key for the format: legacy, modern, commander. */
+  format: string;
+  head_revision_id: string | null;
+  revision_count: ColumnType<number, number | undefined, number>;
+  list_changed_at: Timestamp;
+  created_at: Timestamp;
+  updated_at: Timestamp;
+  deleted_at: NullableTimestamp;
+}
+
+export interface DeckEntryTable {
+  id: Generated<string>;
+  owner_id: string;
+  deck_id: string;
+  zone: DeckZone;
+  oracle_id: string;
+  printing_id: string | null;
+  quantity: number;
+}
+
+/** Written once. Only `name` and `note` can change afterwards. */
+export interface DeckRevisionTable {
+  id: Generated<string>;
+  owner_id: ColumnType<string, string, never>;
+  deck_id: ColumnType<string, string, never>;
+  number: ColumnType<number, number, never>;
+  parent_id: ColumnType<string | null, string | null, never>;
+  kind: ColumnType<RevisionKind, RevisionKind, never>;
+  name: string | null;
+  note: string | null;
+  restored_from_id: ColumnType<string | null, string | null | undefined, never>;
+  content_hash: ColumnType<string, string, never>;
+  main_count: ColumnType<number, number, never>;
+  side_count: ColumnType<number, number, never>;
+  created_at: ColumnType<Date, never, never>;
+}
+
+/** Written once, with its revision, and never changed. */
+export interface DeckRevisionEntryTable {
+  id: Generated<string>;
+  owner_id: ColumnType<string, string, never>;
+  revision_id: ColumnType<string, string, never>;
+  zone: ColumnType<DeckZone, DeckZone, never>;
+  oracle_id: ColumnType<string, string, never>;
+  printing_id: ColumnType<string | null, string | null, never>;
+  quantity: ColumnType<number, number, never>;
+}
+
 export interface Database {
   app_user: AppUserTable;
   session: SessionTable;
@@ -306,6 +364,10 @@ export interface Database {
   inventory_ledger: InventoryLedgerTable;
   import_batch: ImportBatchTable;
   import_row: ImportRowTable;
+  deck: DeckTable;
+  deck_entry: DeckEntryTable;
+  deck_revision: DeckRevisionTable;
+  deck_revision_entry: DeckRevisionEntryTable;
 }
 
 /** Tables that hold no account's data and may be read without an actor. */

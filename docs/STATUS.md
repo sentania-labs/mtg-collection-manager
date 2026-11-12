@@ -9,8 +9,8 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 | M0 Plan and mockup | Done. Plan and mockup approved |
 | M1 Foundation | Done |
 | M2 Card catalog | Done |
-| M3 Inventory and import | Built, in review |
-| M4 Decks and history | Not started |
+| M3 Inventory and import | Done |
+| M4 Decks and history | Built, in review |
 | M5 Interface | Started. Web shell, sign-in and card search are built; see below |
 | M6 Release | Not started |
 
@@ -105,6 +105,47 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Everything the collection and import screens in the mockup need**, from
   the API. ADR 0004 lists it control by control. No screens yet.
 
+## What M4 delivers
+
+- **Decks that belong to one account.** Four tables, each protected the way
+  ADR 0002 lays down, each probed by the row-level security harness. See
+  ADR 0005.
+- **Decks.** Create, rename, change format, delete and bring back. A deleted
+  deck keeps its list and its history until it is brought back.
+- **The working list.** Main deck and sideboard. Add a card, set how many a
+  zone holds, move between zones, remove, replace the whole list. Every edit
+  is kept the moment it is made.
+- **Printings.** A card can have one printing chosen, or none. A deck refers
+  to the card, and to a printing only when one was chosen.
+- **What you own.** Each card says how many copies the account owns across
+  every printing, and how many the deck is short. Decks reserve nothing: two
+  decks that ask for the same cards are both told they are owned.
+- **The format check.** Each card's status in the deck's format, for every
+  format the card data covers. For sixty-card constructed formats, also the
+  sixty-card minimum, the fifteen-card sideboard and the four-copy limit.
+- **Lists as text.** Paste a list to add to a deck or replace it; lines that
+  name no card are reported and the rest applied. Export writes a list that
+  import reads back the same.
+- **Revisions.** An immutable snapshot of the whole list: saved on request,
+  with a name if wanted; taken automatically when unsaved changes have been
+  left alone for half an hour; and taken automatically before a restore or a
+  replace would overwrite unsaved changes. Never one per edit.
+- **Immutable, and the database says so.** Nothing about a revision can
+  change but its name and its note, whatever the application does. A row
+  cannot be changed, removed, or slipped into an old revision.
+- **History.** Every revision, newest first, each with what it changed from
+  the one before; one revision with its whole list; the deck as it was at a
+  moment.
+- **Compare.** Any two revisions, or a revision and the list as it is now:
+  every card on either side, with what happened to it, main deck and
+  sideboard apart. A change of printing alone is a change.
+- **Restore.** An old revision comes back as a new one on top. No existing
+  revision changes, and unsaved changes are saved first.
+- **The worker takes the automatic revisions**, as each account in turn and
+  under row-level security like any request.
+- **Everything the deck editor, history and compare screens in the mockup
+  need**, from the API. ADR 0005 lists it control by control. No screens yet.
+
 ## What M5 delivers so far
 
 - **Web shell.** A React and Vite application in `apps/web`, served by the
@@ -116,7 +157,7 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Browser tests.** Playwright specs in `e2e/` run at desktop and phone
   sizes with accessibility checks, against the Vite dev server with the API
   stubbed (`pnpm run test:e2e`). They are not part of CI yet.
-- **Not yet built.** Inventory, decks and the admin screens.
+- **Not yet built.** The inventory, deck, history and admin screens.
 
 ## Configuration
 
@@ -126,9 +167,10 @@ Six environment variables, and no others: `DATABASE_URL`, `APP_SECRET`,
 mounted.
 
 Everything else is a setting an administrator changes at runtime. Today there
-are six: session lifetime, log level, whether a reverse proxy is in front (as
-a number of hops), which `TRUSTED_PROXY_HOPS` sets the starting value of, the
-card data sync schedule and its hour, and the image cache size limit.
+are seven: session lifetime, log level, whether a reverse proxy is in front
+(as a number of hops), which `TRUSTED_PROXY_HOPS` sets the starting value of,
+the card data sync schedule and its hour, the image cache size limit, and how
+long a deck is left alone before its unsaved changes become a revision.
 
 ## Known gaps in M1
 
@@ -185,8 +227,33 @@ card data sync schedule and its hour, and the image cache size limit.
 - **Preview speed against the full catalog is not measured.** The timings in
   ADR 0004 were taken against the 27-card sample.
 - **Moving part of a lot** takes two requests: a new quantity, and an add.
-- **"In decks"** on the collection screen waits for decks (M4).
+- **"In decks"** on the collection screen has its data since M4
+  (`POST /decks/usage`). The collection response itself does not carry it.
 - **Inventory screens not built.** The collection and import screens in the mockup are still to come.
+
+## Known gaps in M4
+
+- **The deck fixture is not a list anyone has played.** The catalog sample
+  holds 27 cards. The Legacy deck the tests use is sixty of them and a
+  fifteen-card sideboard, legal in Legacy, with real names and printings.
+- **Deck rules are checked for sixty-card constructed formats only.**
+  Commander and its relatives are checked card by card: singleton and colour
+  identity are not.
+- **Main deck and sideboard only.** A pasted commander goes in the main deck,
+  a companion in the sideboard, and a maybeboard is left out.
+- **A deleted deck can be brought back only by its id**, which the screen
+  has straight after deleting. There is no list of deleted decks, and
+  nothing purges one.
+- **A revision does not record the deck's format.** An old list is checked
+  against the format the deck has now.
+- **An automatic revision is dated when it is taken**, up to the idle time
+  and a minute after the last edit.
+- **Printings Scryfall merges.** A deck keeps pointing at a withdrawn
+  printing and says so, as a lot does.
+- **Timings are against the 27-card sample**, not the full catalog. They are
+  in ADR 0005.
+- **Deck screens not built.** The editor, history and compare screens in the
+  mockup are still to come.
 
 ## Open product decisions
 
@@ -194,11 +261,11 @@ Carried from the plan, each with the default work proceeds on:
 
 | | Decision | Default |
 |---|---|---|
-| D1 | When a revision is taken automatically | On save; after 30 minutes idle with changes; before a restore or replace |
+| D1 | When a revision is taken automatically | On save; after 30 minutes idle with changes; before a restore or replace. **Built this way in M4**; the 30 minutes is a setting |
 | D2 | Import lines with no identifiable printing | Must be chosen or skipped. **Built this way in M3** |
 | D3 | Who gets an account, and how | Administrator creates accounts; local passwords; no email. **Built this way in M1** |
 | D4 | Show prices | Scryfall daily estimate with its date; no history. **Stored and returned this way in M2** |
 | D5 | First import formats | ManaBox CSV, Moxfield CSV, plain text. **Built in M3**, without a file from the owner |
 | D5a | Screen for marking an individual copy in the first release | No; data model, endpoints and tests only. **Built this way in M3** |
-| D6 | Same card in two printings in one deck | One printing per card per deck for now |
+| D6 | Same card in two printings in one deck | One printing per card per deck for now. **Built this way in M4**; the tables allow two |
 | D7 | Non-English cards | Language is a label on the lot. **M2 loads Default Cards on this basis; M3 keeps the language on the lot** |

@@ -2,6 +2,34 @@ import { randomBytes } from 'node:crypto';
 import { sql } from 'kysely';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import type { Actor, ActorScope } from '../src/db/runtime.js';
+import { takeDueRevisions } from '../src/decks/auto-revisions.js';
+import {
+  addDeckCard,
+  createDeck,
+  deckUsage,
+  deleteDeck,
+  discardDeckChanges,
+  exportDeckText,
+  getDeck,
+  importDeckText,
+  listDecks,
+  removeDeckCard,
+  replaceDeckList,
+  searchDeckCards,
+  setDeckCard,
+  undeleteDeck,
+  updateDeck,
+} from '../src/decks/decks.js';
+import {
+  compareVersions,
+  getRevision,
+  getRevisionAsOf,
+  listRevisions,
+  renameRevision,
+  restoreRevision,
+  saveRevision,
+} from '../src/decks/revisions.js';
+import { EMPTY_LIST_HASH } from '../src/decks/store.js';
 import { listAuditEvents, recordAudit } from '../src/identity/audit.js';
 import {
   createSession,
@@ -47,6 +75,7 @@ import {
 import { addCards, changeLot, getLot, listLedger, setLotQuantity } from '../src/inventory/lots.js';
 import { startTestApp, type TestApp } from './support/app.js';
 import { loadSample, sampleCards } from './support/catalog.js';
+import { cardFinder } from './support/decks.js';
 import { printingFinder } from './support/inventory.js';
 import {
   asForeignInstallation,
@@ -66,6 +95,9 @@ describe('ownership enforcement', () => {
   let bob: Actor;
   let nullRod: string;
   let forceOfWill: string;
+  // The same two cards, as cards and not as printings.
+  let nullRodCard: string;
+  let forceOfWillCard: string;
 
   const newSession = (scope: ActorScope) =>
     createSession(scope, { tokenHash: randomBytes(32), lifetimeHours: 1 });
@@ -85,6 +117,9 @@ describe('ownership enforcement', () => {
     const printing = printingFinder(await sampleCards());
     nullRod = printing('Null Rod', 'wth', '154');
     forceOfWill = printing('Force of Will', 'all', '28');
+    const card = cardFinder(await sampleCards());
+    nullRodCard = card('Null Rod');
+    forceOfWillCard = card('Force of Will');
     const adminRow = await t.database.asOwner((client) =>
       client.query<{ id: string }>("SELECT id FROM app_user WHERE role = 'admin'"),
     );
@@ -463,6 +498,267 @@ describe('ownership enforcement', () => {
       expect((await t.db.withActor(alice, (s) => getImport(s, committed)))?.status).toBe(
         'committed',
       );
+    });
+  });
+
+  describe('deck tables', () => {
+    const seedDeck = async (scope: ActorScope) =>
+      (
+        await sql<{ id: string }>`
+          INSERT INTO deck (owner_id, name, format) VALUES (${scope.actor.userId}, 'Probe', 'legacy')
+          RETURNING id`.execute(scope.trx)
+      ).rows[0]?.id ?? '';
+    // A revision of an empty list, which is what the hash of nothing describes.
+    const seedRevision = async (scope: ActorScope) => {
+      const deck = await seedDeck(scope);
+      const revision = await sql<{ id: string }>`
+        INSERT INTO deck_revision
+          (owner_id, deck_id, number, kind, content_hash, main_count, side_count)
+        VALUES (${scope.actor.userId}, ${deck}, 1, 'saved', ${EMPTY_LIST_HASH}, 0, 0)
+        RETURNING id`.execute(scope.trx);
+      return revision.rows[0]?.id ?? '';
+    };
+    const probe = (
+      table: string,
+      seed: (scope: ActorScope) => Promise<string>,
+      insertFor: (scope: ActorScope, ownerId: string) => Promise<unknown>,
+      deletable = true,
+    ) =>
+      t.database.asOwner((owner) =>
+        probeOwnerIsolation({ db: t.db, owner, table, alice, bob, seed, insertFor, deletable }),
+      );
+
+    it('deck: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'deck',
+        seedDeck,
+        (scope, ownerId) =>
+          sql`INSERT INTO deck (owner_id, name, format)
+              VALUES (${ownerId}, 'Forged', 'legacy')`.execute(scope.trx),
+        false,
+      );
+    });
+
+    it('deck_entry: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'deck_entry',
+        async (scope) => {
+          const deck = await seedDeck(scope);
+          const entry = await sql<{ id: string }>`
+            INSERT INTO deck_entry (owner_id, deck_id, zone, oracle_id, quantity)
+            VALUES (${scope.actor.userId}, ${deck}, 'main', ${nullRodCard}, 2)
+            RETURNING id`.execute(scope.trx);
+          return entry.rows[0]?.id ?? '';
+        },
+        (scope, ownerId) =>
+          sql`INSERT INTO deck_entry (owner_id, deck_id, zone, oracle_id, quantity)
+              SELECT ${ownerId}, d.id, 'side', ${forceOfWillCard}, 1 FROM deck d LIMIT 1`.execute(
+            scope.trx,
+          ),
+      );
+    });
+
+    it('deck_revision: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'deck_revision',
+        seedRevision,
+        (scope, ownerId) =>
+          sql`INSERT INTO deck_revision
+                (owner_id, deck_id, number, kind, content_hash, main_count, side_count)
+              SELECT ${ownerId}, d.id, 99, 'saved', ${EMPTY_LIST_HASH}, 0, 0
+                FROM deck d LIMIT 1`.execute(scope.trx),
+        false,
+      );
+    });
+
+    it('deck_revision_entry: two accounts cannot read or write each other’s rows', async () => {
+      await probe(
+        'deck_revision_entry',
+        async (scope) => {
+          const deck = await createDeck(scope, { name: 'Probe', format: 'legacy' });
+          await addDeckCard(scope, deck.id, { oracleId: nullRodCard, zone: 'main', quantity: 2 });
+          const { revision } = await saveRevision(scope, deck.id, {});
+          const entry = await sql<{ id: string }>`
+            SELECT id FROM deck_revision_entry WHERE revision_id = ${revision.id}`.execute(
+            scope.trx,
+          );
+          return entry.rows[0]?.id ?? '';
+        },
+        (scope, ownerId) =>
+          sql`INSERT INTO deck_revision_entry (owner_id, revision_id, zone, oracle_id, quantity)
+              SELECT ${ownerId}, r.id, 'side', ${forceOfWillCard}, 1
+                FROM deck_revision r LIMIT 1`.execute(scope.trx),
+        false,
+      );
+    });
+
+    it('cannot be counted or summed across accounts, by anyone', async () => {
+      for (const actor of [bob, admin]) {
+        const seen = await t.db.withActor(actor, (scope) =>
+          sql<{ decks: string; cards: string | null; revisions: string; rows: string }>`
+            SELECT (SELECT count(*) FROM deck WHERE owner_id <> ${actor.userId}) AS decks,
+                   (SELECT sum(quantity) FROM deck_entry WHERE owner_id <> ${actor.userId}) AS cards,
+                   (SELECT count(*) FROM deck_revision
+                     WHERE owner_id <> ${actor.userId}) AS revisions,
+                   (SELECT count(*) FROM deck_revision_entry
+                     WHERE owner_id <> ${actor.userId}) AS rows`.execute(scope.trx),
+        );
+        expect(seen.rows[0]).toEqual({ decks: '0', cards: null, revisions: '0', rows: '0' });
+      }
+    });
+  });
+
+  describe('deck repository', () => {
+    // Alice's deck: two revisions, and a change that is in neither.
+    let deck: string;
+    // A deck of Bob's own, to try to reach Alice's through.
+    let his: string;
+    const notFound = /Deck not found/;
+    const asBob = <T>(fn: (scope: ActorScope) => Promise<T>) => t.db.withActor(bob, fn);
+    const asAlice = <T>(fn: (scope: ActorScope) => Promise<T>) => t.db.withActor(alice, fn);
+    /** Something to try as another account. What it would return does not matter. */
+    type Attempt = (scope: ActorScope) => Promise<unknown>;
+
+    /** Everything about Alice's deck, to compare before and after. */
+    const everythingOfHers = () =>
+      asAlice(async (scope) => ({
+        deck: await getDeck(scope, deck),
+        history: await listRevisions(scope, deck, { limit: 50, offset: 0 }),
+        first: await getRevision(scope, deck, 1),
+        second: await getRevision(scope, deck, 2),
+      }));
+
+    beforeAll(async () => {
+      deck = await asAlice(async (scope) => {
+        const created = await createDeck(scope, { name: 'Alice’s Legacy deck', format: 'legacy' });
+        await importDeckText(scope, created.id, {
+          text: '4 Force of Will (ALL) 28\n\n2 Null Rod',
+          mode: 'add',
+        });
+        await saveRevision(scope, created.id, { name: 'First' });
+        await setDeckCard(scope, created.id, forceOfWillCard, { main: 3 });
+        await saveRevision(scope, created.id, {});
+        await setDeckCard(scope, created.id, nullRodCard, { side: 4 });
+        return created.id;
+      });
+      his = await asBob(async (scope) => {
+        const created = await createDeck(scope, { name: 'Bob’s deck', format: 'legacy' });
+        await addDeckCard(scope, created.id, {
+          oracleId: forceOfWillCard,
+          zone: 'main',
+          quantity: 4,
+        });
+        return created.id;
+      });
+    });
+
+    it('shows each actor only its own decks', async () => {
+      expect((await asAlice(listDecks)).map((entry) => entry.id)).toContain(deck);
+      for (const actor of [bob, admin]) {
+        const seen = await t.db.withActor(actor, listDecks);
+        expect(seen.map((entry) => entry.id)).not.toContain(deck);
+        expect(seen.map((entry) => entry.name)).not.toContain('Alice’s Legacy deck');
+        const usage = await t.db.withActor(actor, (scope) =>
+          deckUsage(scope, [forceOfWillCard, nullRodCard]),
+        );
+        expect(usage.flatMap((entry) => entry.decks.map((used) => used.id))).not.toContain(deck);
+      }
+    });
+
+    it('will not read another account’s deck, list, revisions or comparisons', async () => {
+      const reads: Attempt[] = [
+        (s: ActorScope) => getDeck(s, deck),
+        (s: ActorScope) => exportDeckText(s, deck, undefined),
+        (s: ActorScope) => exportDeckText(s, deck, 1),
+        (s: ActorScope) => searchDeckCards(s, deck, { q: 'force', limit: 8 }),
+        (s: ActorScope) => listRevisions(s, deck, { limit: 50, offset: 0 }),
+        (s: ActorScope) => getRevision(s, deck, 1),
+        (s: ActorScope) => getRevisionAsOf(s, deck, new Date()),
+        (s: ActorScope) => compareVersions(s, deck, 1, 2),
+        (s: ActorScope) => compareVersions(s, deck, 1, 'current'),
+      ];
+      for (const read of reads) {
+        await expect(asBob(read)).rejects.toThrow(notFound);
+        await expect(t.db.withActor(admin, read)).rejects.toThrow(notFound);
+      }
+    });
+
+    it('will not change another account’s deck, list or revisions', async () => {
+      const before = await everythingOfHers();
+      const changes: Attempt[] = [
+        (s: ActorScope) => updateDeck(s, deck, { name: 'Taken' }),
+        (s: ActorScope) => deleteDeck(s, deck),
+        (s: ActorScope) => undeleteDeck(s, deck),
+        (s: ActorScope) =>
+          addDeckCard(s, deck, { oracleId: nullRodCard, zone: 'main', quantity: 1 }),
+        (s: ActorScope) => setDeckCard(s, deck, forceOfWillCard, { main: 0 }),
+        (s: ActorScope) => removeDeckCard(s, deck, forceOfWillCard),
+        (s: ActorScope) => replaceDeckList(s, deck, { cards: [], saveUnsaved: true }),
+        (s: ActorScope) => discardDeckChanges(s, deck),
+        (s: ActorScope) => importDeckText(s, deck, { text: '4 Null Rod', mode: 'replace' }),
+        (s: ActorScope) => saveRevision(s, deck, { name: 'Forged' }),
+        (s: ActorScope) => renameRevision(s, deck, 1, { name: 'Renamed' }),
+        (s: ActorScope) => restoreRevision(s, deck, 1),
+      ];
+      for (const change of changes) {
+        await expect(asBob(change)).rejects.toThrow(notFound);
+        await expect(t.db.withActor(admin, change)).rejects.toThrow(notFound);
+      }
+      expect(await everythingOfHers()).toEqual(before);
+    });
+
+    it('takes automatic revisions for the actor’s own decks and nobody else’s', async () => {
+      const before = await everythingOfHers();
+      expect(before.deck.dirty).toBe(true);
+      // Alice's deck and Bob's are both long overdue. Bob's turn.
+      for (const [actor, id] of [
+        [alice, deck],
+        [bob, his],
+      ] as const) {
+        await t.db.withActor(actor, (scope) =>
+          sql`UPDATE deck SET list_changed_at = now() - interval '2 hours'
+               WHERE id = ${id}`.execute(scope.trx),
+        );
+      }
+      // Bob has this deck and the ones the table probes above left him; only this one has cards.
+      expect(await asBob((scope) => takeDueRevisions(scope, 30))).toBe(1);
+      expect((await asBob((scope) => getDeck(scope, his))).head).toMatchObject({
+        number: 1,
+        kind: 'auto',
+      });
+      const after = await everythingOfHers();
+      expect(after.history.revisions).toEqual(before.history.revisions);
+      expect(after.deck).toMatchObject({ dirty: true, revisionCount: 2 });
+    });
+
+    it('counts only the actor’s own cards as owned', async () => {
+      await asAlice((scope) =>
+        addCards(
+          scope,
+          {
+            printingId: forceOfWill,
+            finish: 'nonfoil',
+            condition: 'NM',
+            language: 'en',
+            locationId: null,
+          },
+          2,
+        ),
+      );
+      const hers = await asAlice((scope) => getDeck(scope, deck));
+      expect(
+        hers.main.find((entry) => entry.name === 'Force of Will')?.owned,
+      ).toBeGreaterThanOrEqual(2);
+      const bobs = await asBob((scope) => getDeck(scope, his));
+      expect(bobs.main.find((entry) => entry.name === 'Force of Will')).toMatchObject({
+        owned: 0,
+        missing: 4,
+        ownedLots: [],
+      });
+      const search = await asBob((scope) =>
+        searchDeckCards(scope, his, { q: 'force of will', limit: 8 }),
+      );
+      expect(search.cards[0]).toMatchObject({ name: 'Force of Will', owned: 0, main: 4 });
     });
   });
 

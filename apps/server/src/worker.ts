@@ -3,6 +3,7 @@ import { PgBoss } from 'pg-boss';
 import { ScryfallClient } from './catalog/scryfall-client.js';
 import { closeInterruptedRuns, runCatalogSync, type SyncRequest } from './catalog/sync.js';
 import { RuntimeDb } from './db/runtime.js';
+import { sweepAutoRevisions, type SweepResult } from './decks/auto-revisions.js';
 import { readSettings, type SettingValues } from './identity/settings.js';
 import type { Logger } from './platform/logger.js';
 import { USER_AGENT } from './platform/version.js';
@@ -20,7 +21,7 @@ import { USER_AGENT } from './platform/version.js';
  * catalog_sync). The worker takes no requests of its own; all it listens for
  * is a health check (platform/worker-health.ts).
  *
- * There is one job so far, the card data sync. It is started two ways:
+ * There is one queued job, the card data sync. It is started two ways:
  *
  * - on a schedule, which the worker keeps in step with the
  *   catalog.sync_schedule and catalog.sync_hour_utc settings;
@@ -29,6 +30,13 @@ import { USER_AGENT } from './platform/version.js';
  *
  * Either way the queue runs at most one sync at a time, and runs it again
  * later if it fails.
+ *
+ * The worker also takes automatic deck revisions (decks/auto-revisions.ts):
+ * once a minute it looks for decks whose unsaved changes have been left
+ * alone long enough. That is a look and not a queued job: it changes nothing
+ * unless a deck is due, doing it twice does it once, and the next minute is
+ * its retry. It runs as each account in turn, as the application role, and
+ * so under row-level security like any request.
  */
 
 export const CATALOG_SYNC_QUEUE = 'catalog-sync';
@@ -46,11 +54,15 @@ export interface WorkerOptions {
   readonly queuePollSeconds?: number;
   /** How long after a failed sync the queue first tries again. */
   readonly retryDelaySeconds?: number;
+  /** How often to look for decks that are due an automatic revision. */
+  readonly autoRevisionPollMs?: number;
 }
 
 export interface Worker {
   /** Checks for a requested sync and for changed schedule settings now, without waiting for the timers. */
   tick(): Promise<void>;
+  /** Takes the automatic deck revisions that are due now, without waiting for the timer. */
+  takeAutoRevisions(): Promise<SweepResult>;
   /** When the worker last looked for a requested sync and the database answered. */
   lastCheckedAt(): Date | undefined;
   stop(): Promise<void>;
@@ -80,8 +92,9 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
   pool.on('error', (error) => {
     log.error({ err: error }, 'worker: idle database connection failed');
   });
-  // Settings are read the way the server reads them, as the application role.
-  const settingsDb = new RuntimeDb(options.databaseUrl, {
+  // Settings, and each account's decks, are reached the way the server
+  // reaches them: as the application role, under row-level security.
+  const appDb = new RuntimeDb(options.databaseUrl, {
     onPoolError: (error) => {
       log.error({ err: error }, 'worker: idle database connection failed');
     },
@@ -130,7 +143,7 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
 
   let appliedCron: string | undefined | null = null;
   const applySchedule = async () => {
-    const cron = syncCron(await readSettings(settingsDb.global));
+    const cron = syncCron(await readSettings(appDb.global));
     if (cron === appliedCron) return;
     if (cron === undefined) await boss.unschedule(CATALOG_SYNC_QUEUE);
     else await boss.schedule(CATALOG_SYNC_QUEUE, cron, { kind: 'schedule' }, { tz: 'UTC' });
@@ -148,7 +161,19 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
     lastCheckedAt = new Date();
   };
 
-  const guarded = (what: string, fn: () => Promise<void>) => () => {
+  const takeAutoRevisions = () =>
+    sweepAutoRevisions({
+      db: appDb,
+      // The account directory is the one thing read here as the owning role:
+      // there is no account to be yet. Their decks are not readable this way.
+      accounts: async () =>
+        (await pool.query<{ id: string }>('SELECT id FROM app_user ORDER BY id')).rows.map(
+          (row) => row.id,
+        ),
+      log,
+    });
+
+  const guarded = (what: string, fn: () => Promise<unknown>) => () => {
     fn().catch((error: unknown) => {
       log.error({ err: error }, `worker: ${what} failed`);
     });
@@ -165,6 +190,10 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
       guarded('applying the sync schedule', applySchedule),
       options.schedulePollMs ?? 60_000,
     ),
+    setInterval(
+      guarded('taking automatic deck revisions', takeAutoRevisions),
+      options.autoRevisionPollMs ?? 60_000,
+    ),
   ];
   log.info('worker: started');
 
@@ -173,6 +202,7 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
       await applySchedule();
       await enqueueRequested();
     },
+    takeAutoRevisions,
     lastCheckedAt: () => lastCheckedAt,
     async stop() {
       for (const timer of timers) clearInterval(timer);
@@ -181,7 +211,7 @@ export async function startWorker(options: WorkerOptions): Promise<Worker> {
       // record as interrupted, and loading the same file again changes nothing.
       await boss.stop({ graceful: true, timeout: 20_000 });
       await Promise.race([pool.end(), new Promise((resolve) => setTimeout(resolve, 2_000))]);
-      await settingsDb.destroy();
+      await appDb.destroy();
     },
   };
 }

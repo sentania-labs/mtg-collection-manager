@@ -3,8 +3,9 @@
 One container image, and PostgreSQL 16 or later. Nothing else.
 
 The image runs as two processes: the server, which answers requests, and the
-worker, which keeps card data in step with Scryfall. Both the Compose file
-and the chart start both.
+worker, which keeps card data in step with Scryfall and saves a revision of
+a deck whose unsaved changes have been left alone. Both the Compose file and
+the chart start both.
 
 Images are not published yet; that comes with the first release. Until then
 the Compose file builds the image from this repository.
@@ -39,6 +40,7 @@ through `GET` and `PUT /api/v1/admin/settings`:
 | `catalog.sync_schedule` | `daily` | How often card data is refreshed: `off`, `daily`, or `weekly` (Sundays). See [Card data](#card-data) |
 | `catalog.sync_hour_utc` | `11` | The hour, in UTC, the scheduled refresh runs |
 | `catalog.image_cache_max_mb` | `2048` | How much disk the card image cache may use |
+| `decks.auto_revision_idle_minutes` | `30` | How long a deck is left alone, with changes that are in no revision yet, before the worker saves a revision of it. `1` to `1440` |
 
 ## Docker Compose
 
@@ -374,8 +376,10 @@ applies the card data schedule, and waits for work. It listens on port 8080
 too, but only to answer `GET /healthz` (the process is alive) and
 `GET /readyz` (it has reached the database to look for work in the last
 minute). Nothing needs to reach that port from outside. If the worker is not
-running, the server still works; card data just stops being refreshed, and
-"sync now" requests wait until it is back.
+running, the server still works; card data just stops being refreshed,
+"sync now" requests wait until it is back, and decks get no automatic
+revisions until it is. Deck edits are kept all the same, and the revisions
+are taken when the worker returns.
 
 - `GET /healthz`: the process is alive. Touches nothing else.
 - `GET /readyz`: the database is reachable and its schema is the one this

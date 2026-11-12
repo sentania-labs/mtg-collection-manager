@@ -24,8 +24,9 @@ import { startWorker } from './worker.js';
 
 const USAGE = `Usage:
   arcana serve [--host 0.0.0.0] [--port 8080]   Migrate, provision, and serve.
-  arcana worker [--host 0.0.0.0] [--port 8080]  Run background jobs: the card data sync.
-                                                Listens only to answer health checks.
+  arcana worker [--host 0.0.0.0] [--port 8080]  Run background jobs: the card data sync
+                                                and automatic deck revisions. Listens
+                                                only to answer health checks.
   arcana catalog sync [--force]                 Refresh card data from Scryfall now, in this
                                                 process. --force loads the file even when it
                                                 is the one already loaded.

@@ -5,3 +5,7 @@ export * from './import/csv.js';
 export * from './import/parse.js';
 export * from './import/resolve.js';
 export * from './import/reconcile.js';
+export * from './deck/list.js';
+export * from './deck/text.js';
+export * from './deck/diff.js';
+export * from './deck/legality.js';

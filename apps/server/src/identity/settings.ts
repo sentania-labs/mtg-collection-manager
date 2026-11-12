@@ -47,6 +47,12 @@ export const SETTINGS = {
     schema: z.number().int().min(50).max(1_000_000),
     default: 2048,
   },
+  'decks.auto_revision_idle_minutes': {
+    description:
+      'How long a deck is left alone, with changes that are not in a revision yet, before a revision is saved for it automatically. Edits are always kept; this only decides when they become a point in the deck’s history. The worker picks a change up within a minute.',
+    schema: z.number().int().min(1).max(1440),
+    default: 30,
+  },
 } as const;
 
 export type SettingKey = keyof typeof SETTINGS;

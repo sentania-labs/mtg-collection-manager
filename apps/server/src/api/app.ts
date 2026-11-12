@@ -34,6 +34,7 @@ import { adminRoutes } from './v1/admin.routes.js';
 import { authRoutes } from './v1/auth.routes.js';
 import { catalogRoutes } from './v1/catalog.routes.js';
 import { collectionRoutes } from './v1/collection.routes.js';
+import { deckRoutes } from './v1/decks.routes.js';
 import { importRoutes } from './v1/imports.routes.js';
 import { locationRoutes } from './v1/locations.routes.js';
 import { meRoutes } from './v1/me.routes.js';
@@ -231,6 +232,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       await api.register(locationRoutes(context), { prefix: '/locations' });
       await api.register(collectionRoutes(context), { prefix: '/collection' });
       await api.register(importRoutes(context), { prefix: '/imports' });
+      await api.register(deckRoutes(context), { prefix: '/decks' });
       await api.register(adminRoutes(context), { prefix: '/admin' });
       await api.register(adminCatalogRoutes(context), { prefix: '/admin/catalog' });
       api.get('/openapi.json', { schema: { hide: true } }, () => app.swagger());

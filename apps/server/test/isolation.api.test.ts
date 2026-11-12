@@ -1,6 +1,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { Client, generatePassword, startTestApp, type TestApp } from './support/app.js';
 import { loadSample, sampleCards } from './support/catalog.js';
+import { cardFinder, DeckApi } from './support/decks.js';
 import { Api, printingFinder, type Copy, type Import } from './support/inventory.js';
 
 /**
@@ -9,10 +10,10 @@ import { Api, printingFinder, type Copy, type Import } from './support/inventory
  *
  * Sessions have no routes of their own, so what is exercised for them is how
  * they behave when one account's credentials are presented as, or acted on,
- * another's. Inventory (locations, lots, copies, imports) has routes, and
- * every one of them is replayed here with the other account's identifiers.
- * Each later milestone that adds an owner-scoped resource (decks, revisions)
- * adds its routes in the same shape.
+ * another's. Inventory (locations, lots, copies, imports) and decks (decks,
+ * their lists, their revisions) have routes, and every one of them is
+ * replayed here with the other account's identifiers. Each later milestone
+ * that adds an owner-scoped resource adds its routes in the same shape.
  */
 describe('multi-user isolation over HTTP', () => {
   let t: TestApp;
@@ -273,6 +274,195 @@ describe('multi-user isolation over HTTP', () => {
       for (const [method, , path, body] of replays()) {
         // Left for last: they end what the others act on.
         if (method === 'DELETE' || path.endsWith('/undo')) continue;
+        const response = await alice.client.request(method, path, body);
+        expect(response.statusCode, `${method} ${path}: ${response.body}`).toBeLessThan(300);
+      }
+    });
+  });
+  describe('decks', () => {
+    const NOBODY = '00000000-0000-4000-8000-000000000000';
+    type Method = 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE';
+    type Replay = readonly [method: Method, route: string, path: string, body?: unknown];
+
+    let hers: DeckApi;
+    let his: DeckApi;
+    // Alice's deck: two revisions, and a change that is in neither.
+    let deck: string;
+    let hisDeck: string;
+    let force: string;
+    let rod: string;
+
+    /** Everything Alice can see of her own deck, to compare before and after. */
+    const everythingOfHers = async () => ({
+      decks: await hers.list(),
+      deck: await hers.deck(deck),
+      history: await hers.history(deck),
+      first: await hers.revision(deck, 1),
+      second: await hers.revision(deck, 2),
+      text: await hers.exportText(deck),
+    });
+
+    /** Every deck route that takes an identifier, with Alice's in it. */
+    const replays = (): Replay[] => [
+      ['GET', '/decks/{id}', `/decks/${deck}`],
+      ['PATCH', '/decks/{id}', `/decks/${deck}`, { name: 'Taken' }],
+      ['DELETE', '/decks/{id}', `/decks/${deck}`],
+      ['POST', '/decks/{id}/undelete', `/decks/${deck}/undelete`],
+      ['GET', '/decks/{id}/search', `/decks/${deck}/search?q=force`],
+      ['POST', '/decks/{id}/cards', `/decks/${deck}/cards`, { oracleId: rod, zone: 'side' }],
+      [
+        'PUT',
+        '/decks/{id}/cards',
+        `/decks/${deck}/cards`,
+        { cards: [{ oracleId: rod, quantity: 1 }] },
+      ],
+      ['PATCH', '/decks/{id}/cards/{oracleId}', `/decks/${deck}/cards/${force}`, { main: 1 }],
+      ['DELETE', '/decks/{id}/cards/{oracleId}', `/decks/${deck}/cards/${force}`],
+      ['POST', '/decks/{id}/discard', `/decks/${deck}/discard`],
+      [
+        'POST',
+        '/decks/{id}/import',
+        `/decks/${deck}/import`,
+        { text: '4 Dandân', mode: 'replace' },
+      ],
+      ['GET', '/decks/{id}/export', `/decks/${deck}/export`],
+      ['GET', '/decks/{id}/revisions', `/decks/${deck}/revisions`],
+      ['POST', '/decks/{id}/revisions', `/decks/${deck}/revisions`, { name: 'Forged' }],
+      [
+        'GET',
+        '/decks/{id}/revisions/as-of',
+        `/decks/${deck}/revisions/as-of?at=${encodeURIComponent('2030-01-01T00:00:00Z')}`,
+      ],
+      ['GET', '/decks/{id}/revisions/{number}', `/decks/${deck}/revisions/1`],
+      [
+        'PATCH',
+        '/decks/{id}/revisions/{number}',
+        `/decks/${deck}/revisions/1`,
+        { name: 'Renamed' },
+      ],
+      ['POST', '/decks/{id}/revisions/{number}/restore', `/decks/${deck}/revisions/1/restore`],
+      ['GET', '/decks/{id}/compare', `/decks/${deck}/compare?from=1&to=2`],
+    ];
+
+    beforeAll(async () => {
+      // The inventory tests above loaded the card data.
+      const card = cardFinder(await sampleCards());
+      force = card('Force of Will');
+      rod = card('Null Rod');
+      hers = new DeckApi(alice.client);
+      his = new DeckApi(bob.client);
+
+      deck = (await hers.create('Alice’s Legacy deck')).id;
+      await hers.paste(deck, '4 Force of Will (ALL) 28\n\n2 Null Rod (WTH) 154');
+      await hers.save(deck, { name: 'First' });
+      await hers.set(deck, force, { main: 3 });
+      await hers.save(deck);
+      await hers.set(deck, rod, { side: 4 });
+
+      hisDeck = (await his.create('Bob’s deck')).id;
+      await his.paste(hisDeck, '4 Stony Silence');
+      await his.save(hisDeck);
+    });
+
+    it('replays every route that takes an identifier', () => {
+      const paths = (
+        t.app as unknown as { swagger(): { paths: Record<string, Record<string, unknown>> } }
+      ).swagger().paths;
+      const documented = Object.entries(paths)
+        .filter(([path]) => /^\/api\/v1\/decks\/.*\{/.test(path))
+        .flatMap(([path, methods]) =>
+          Object.keys(methods).map(
+            (method) => `${method.toUpperCase()} ${path.replace('/api/v1', '')}`,
+          ),
+        )
+        .sort();
+      expect(documented.length).toBeGreaterThan(0);
+      expect(
+        replays()
+          .map(([method, route]) => `${method} ${route}`)
+          .sort(),
+      ).toEqual(documented);
+    });
+
+    it('answers 404 to another account’s identifiers, exactly as to ones that do not exist', async () => {
+      const before = await everythingOfHers();
+      for (const [who, client] of [
+        ['another account', bob.client],
+        ['an administrator', admin],
+      ] as const) {
+        for (const [method, , path, body] of replays()) {
+          const response = await client.request(method, path, body);
+          expect(response.statusCode, `${who}: ${method} ${path}: ${response.body}`).toBe(404);
+          // The same answer as for a deck nobody has.
+          const unknown = await client.request(
+            method,
+            path.replace(/[0-9a-f]{8}-[0-9a-f-]{27}/, NOBODY),
+            body,
+          );
+          expect(unknown.statusCode, `${who}: ${method} ${path} with no such id`).toBe(404);
+          expect(response.json()).toEqual(unknown.json());
+        }
+      }
+      expect(await everythingOfHers()).toEqual(before);
+    });
+
+    it('shows an account nothing of another’s in any list', async () => {
+      for (const client of [bob.client, admin]) {
+        const api = new DeckApi(client);
+        const decks = await api.list();
+        expect(decks.map((entry) => entry.id)).not.toContain(deck);
+        expect(decks.map((entry) => entry.name)).not.toContain('Alice’s Legacy deck');
+        const usage = await api.call<{ cards: { decks: { id: string }[] }[] }>(
+          'POST',
+          '/decks/usage',
+          {
+            oracleIds: [force, rod],
+          },
+        );
+        expect(usage.cards.flatMap((entry) => entry.decks.map((used) => used.id))).not.toContain(
+          deck,
+        );
+      }
+      expect((await his.list()).map((entry) => entry.id)).toEqual([hisDeck]);
+    });
+
+    it('does not count another account’s cards as owned', async () => {
+      // Alice owns Force of Will, from the inventory tests above. Bob does not.
+      const hersNow = await hers.deck(deck);
+      expect(hersNow.main.find((entry) => entry.name === 'Force of Will')?.owned).toBeGreaterThan(
+        0,
+      );
+      const bobs = await his.add(hisDeck, { oracleId: force, quantity: 4 });
+      expect(bobs.main.find((entry) => entry.name === 'Force of Will')).toMatchObject({
+        owned: 0,
+        missing: 4,
+        ownedLots: [],
+      });
+      const search = await his.call<{ cards: { name: string; owned: number }[] }>(
+        'GET',
+        `/decks/${hisDeck}/search?q=force+of+will`,
+      );
+      expect(search.cards[0]).toMatchObject({ name: 'Force of Will', owned: 0 });
+      await his.remove(hisDeck, force);
+    });
+
+    it('will not reach another account’s revisions through an account’s own deck', async () => {
+      const before = await everythingOfHers();
+      // Bob's deck has one revision. Alice's second is not his to read, compare or restore.
+      await his.fails('GET', `/decks/${hisDeck}/revisions/2`, undefined, 404);
+      await his.fails('GET', `/decks/${hisDeck}/compare?from=1&to=2`, undefined, 404);
+      await his.fails('POST', `/decks/${hisDeck}/revisions/2/restore`, undefined, 404);
+      await his.fails('GET', `/decks/${hisDeck}/export?revision=2`, undefined, 404);
+      expect((await his.history(hisDeck)).revisions.map((revision) => revision.number)).toEqual([
+        1,
+      ]);
+      expect(await everythingOfHers()).toEqual(before);
+    });
+
+    it('leaves the owner able to do all of it', async () => {
+      for (const [method, , path, body] of replays()) {
+        // Left out: they end what the others act on.
+        if (method === 'DELETE') continue;
         const response = await alice.client.request(method, path, body);
         expect(response.statusCode, `${method} ${path}: ${response.body}`).toBeLessThan(300);
       }
