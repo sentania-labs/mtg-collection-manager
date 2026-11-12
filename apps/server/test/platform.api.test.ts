@@ -112,6 +112,7 @@ describe('API surface', () => {
       '/api/v1/admin/users/{id}/password',
       '/api/v1/auth/login',
       '/api/v1/auth/logout',
+      '/api/v1/auth/setup',
       '/api/v1/catalog/cards',
       '/api/v1/catalog/cards/{oracleId}',
       '/api/v1/catalog/cards/{oracleId}/printings',

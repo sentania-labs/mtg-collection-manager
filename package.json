@@ -7,19 +7,22 @@
     "node": ">=22.12"
   },
   "scripts": {
-    "build": "tsc -b",
-    "typecheck": "tsc -p tsconfig.check.json",
+    "build": "pnpm --filter @arcana/web build && tsc -b && node -e \"import('node:fs').then(fs => fs.cpSync('apps/web/dist', 'apps/server/dist/web', { recursive: true }))\"",
+    "typecheck": "tsc -p tsconfig.check.json && tsc -p apps/web/tsconfig.json",
     "lint": "eslint . && prettier --check .",
     "format": "prettier --write .",
     "test:unit": "vitest run --project unit",
     "test:integration": "vitest run --project integration",
+    "test:e2e": "playwright test",
     "test": "vitest run",
     "check:chart": "scripts/check-chart.sh",
     "smoke:compose": "scripts/smoke-compose.sh",
     "start": "pnpm --filter @arcana/server start"
   },
   "devDependencies": {
+    "@axe-core/playwright": "^4.10.1",
     "@eslint/js": "^10.0.1",
+    "@playwright/test": "^1.49.0",
     "@types/node": "^26.6.6",
     "eslint": "^10.14.0",
     "eslint-config-prettier": "^10.1.8",
