@@ -59,13 +59,11 @@ export interface ImportView {
   summary: ImportBatchSummary;
   /**
    * The locations the file's own lines named that the account did not have:
-   * the names a preview would make, the ones a commit made, and the ones
-   * undoing it then removed because nothing was left in them.
+   * the names a preview would make, and the ones a commit made.
    */
   locations: {
     toCreate: string[];
     created: { id: string; name: string }[];
-    removed: string[];
   };
   /**
    * An earlier import of this exact file that is still in the collection.
@@ -411,7 +409,6 @@ function toImport(row: BatchRow): ImportView {
     locations: {
       toCreate: row.summary.locationsToCreate ?? [],
       created: row.summary.createdLocations ?? [],
-      removed: row.summary.removedLocations ?? [],
     },
     duplicateOf:
       row.duplicate_id === null ||
@@ -1287,17 +1284,9 @@ export type CommitOutcome =
   /** The collection changed since the preview. The preview has been brought up to date; nothing was imported. */
   | { committed: false; import: ImportView };
 
-/** What ManaBox calls a place, as a kind of location. A file that does not say gets a binder. */
+/** What ManaBox calls a place, as a kind of location: a binder, or else some other kind. */
 function locationKind(fileType: string): LocationKind {
-  switch (fileType.trim().toLowerCase()) {
-    case '':
-    case 'binder':
-      return 'binder';
-    case 'deck':
-      return 'deck_box';
-    default:
-      return 'other';
-  }
+  return fileType.trim().toLowerCase() === 'binder' ? 'binder' : 'other';
 }
 
 /**
@@ -1354,47 +1343,6 @@ async function createLocations(
     }
   }
   return [...made.values()];
-}
-
-/**
- * Removes the locations an import made, as far as they are empty: nothing
- * left in them and no other location inside. Cards the account has moved
- * there since keep their location. Returns the names removed.
- */
-async function removeCreatedLocations(
-  scope: ActorScope,
-  created: readonly { id: string; name: string }[],
-): Promise<string[]> {
-  const owner = scope.actor.userId;
-  const removed: string[] = [];
-  for (const { id } of created) {
-    const empty = await sql<{ name: string }>`
-      SELECT loc.name
-        FROM location loc
-       WHERE loc.owner_id = ${owner} AND loc.id = ${id}
-         AND NOT EXISTS (SELECT 1 FROM location c WHERE c.owner_id = ${owner} AND c.parent_id = loc.id)
-         AND NOT EXISTS (SELECT 1 FROM inventory_lot l
-                          WHERE l.owner_id = ${owner} AND l.location_id = loc.id AND l.quantity > 0)`.execute(
-      scope.trx,
-    );
-    const name = empty.rows[0]?.name;
-    if (name === undefined) continue;
-    // Emptied lots are history. They no longer need to say where they were.
-    await scope.trx
-      .updateTable('inventory_lot')
-      .set({ location_id: null })
-      .where('owner_id', '=', owner)
-      .where('location_id', '=', id)
-      .where('quantity', '=', 0)
-      .execute();
-    await scope.trx
-      .deleteFrom('location')
-      .where('owner_id', '=', owner)
-      .where('id', '=', id)
-      .execute();
-    removed.push(name);
-  }
-  return removed;
 }
 
 /**
@@ -1589,14 +1537,9 @@ export async function undoImport(scope: ActorScope, id: string): Promise<ImportV
     }
     throw error;
   }
-  const removed = await removeCreatedLocations(scope, batch.summary.createdLocations ?? []);
   await scope.trx
     .updateTable('import_batch')
-    .set({
-      status: 'undone',
-      undone_at: sql<Date>`now()`,
-      summary: JSON.stringify({ ...batch.summary, removedLocations: removed }),
-    })
+    .set({ status: 'undone', undone_at: sql<Date>`now()` })
     .where('owner_id', '=', owner)
     .where('id', '=', id)
     .execute();

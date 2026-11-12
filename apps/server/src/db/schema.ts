@@ -255,8 +255,6 @@ export interface ImportBatchSummary extends ImportSummary {
   locationsToCreate?: string[];
   /** The locations a committed import made. */
   createdLocations?: { id: string; name: string }[];
-  /** Of those, the ones undoing the import removed, by name: they were empty. */
-  removedLocations?: string[];
 }
 
 export interface ImportBatchTable {

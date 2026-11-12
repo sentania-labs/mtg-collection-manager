@@ -1594,7 +1594,7 @@ describe('import API', () => {
       expect(await inLocations(api)).toEqual({ 'Legacy staples': 1 });
     });
 
-    it('on undo removes the locations it made, if they are then empty', async () => {
+    it('on undo leaves the locations it made in place, empty', async () => {
       const { api, id } = await account();
       const keep = await api.addLocation('Kept');
       const committed = await api.commit(
@@ -1613,36 +1613,44 @@ describe('import API', () => {
         'Bulk box',
       ]);
       const undone = await api.undo(committed.id);
-      expect(undone.locations.removed.sort()).toEqual(['Bulk box', 'Legacy staples']);
-      // A location that was there before stays, empty.
-      expect(await api.locations()).toMatchObject([{ id: keep.id, cards: 0 }]);
+      expect(undone.locations.created.map((l) => l.name)).toEqual(['Legacy staples', 'Bulk box']);
+      expect(await inLocations(api)).toEqual({ Kept: 0, 'Legacy staples': 0, 'Bulk box': 0 });
+      expect(await api.locations()).toContainEqual(expect.objectContaining({ id: keep.id }));
       expect((await api.collection()).collection.cards).toBe(0);
       expect(await unbalancedLots(id)).toBe(0);
     });
 
-    it('on undo keeps a location it made when something else is in it now', async () => {
+    it('makes a binder of a ManaBox binder, and any other or unstated type a location of another kind', async () => {
       const { api } = await account();
+      const typed = (binder: string, type: string, name: string, set: string, number: string) =>
+        `${binder},${type},${name},${set},${number},normal,1,near_mint,en`;
       const committed = await api.commit(
         (
           await api.preview({
             text: csv(
-              row('Legacy staples', 'Force of Will', 'ALL', '28'),
-              row('Bulk box', 'Null Rod', 'WTH', '154'),
+              typed('Trade binder', 'binder', 'Force of Will', 'ALL', '28'),
+              typed('Commander', 'deck', 'Null Rod', 'WTH', '154'),
+              typed('Wishlist', 'list', 'Stony Silence', 'MM3', '25'),
+              typed('Unsaid', '', 'Sol Ring', 'C21', '263'),
             ),
           })
         ).id,
       );
-      const staples = committed.locations.created.find((l) => l.name === 'Legacy staples');
-      await api.add({
-        printingId: printing('Stony Silence', 'mm3', '25'),
-        finish: 'nonfoil',
-        condition: 'NM',
-        locationId: staples?.id,
-        quantity: 1,
+      expect(committed.locations.created.map((l) => l.name)).toEqual([
+        'Trade binder',
+        'Commander',
+        'Wishlist',
+        'Unsaid',
+      ]);
+      const kinds = Object.fromEntries(
+        (await api.locations()).map((location) => [location.name, location.kind] as const),
+      );
+      expect(kinds).toEqual({
+        'Trade binder': 'binder',
+        Commander: 'other',
+        Wishlist: 'other',
+        Unsaid: 'other',
       });
-      const undone = await api.undo(committed.id);
-      expect(undone.locations.removed).toEqual(['Bulk box']);
-      expect(await inLocations(api)).toEqual({ 'Legacy staples': 1 });
     });
 
     it('treats a Moxfield export and a card list as having no locations', async () => {

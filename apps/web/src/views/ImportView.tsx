@@ -995,13 +995,6 @@ export const ImportView: React.FC = () => {
                 The {completedImport.summary.cardsAdded} cards added by this import have been
                 removed. Your collection is back to{' '}
                 {completedImport.summary.collectionBefore.toLocaleString()} cards.
-                {completedImport.locations.removed.length > 0 && (
-                  <>
-                    {' '}
-                    Locations removed with it, as nothing was left in them:{' '}
-                    {completedImport.locations.removed.join(', ')}.
-                  </>
-                )}
               </>
             ) : (
               <>

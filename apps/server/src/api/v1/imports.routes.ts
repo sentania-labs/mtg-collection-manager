@@ -89,9 +89,6 @@ const importSchema = z.object({
       created: z
         .array(z.object({ id: z.uuid(), name: z.string() }))
         .describe('A committed import: the locations it made.'),
-      removed: z
-        .array(z.string())
-        .describe('An undone import: of those, the ones removed because nothing was left in them.'),
     })
     .describe('Locations the file’s own lines named that you did not have.'),
   duplicateOf: z

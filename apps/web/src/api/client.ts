@@ -204,7 +204,6 @@ export interface ImportItem {
   locations: {
     toCreate: string[];
     created: { id: string; name: string }[];
-    removed: string[];
   };
   duplicateOf: { id: string; number: number; committedAt: string } | null;
   createdAt: string;

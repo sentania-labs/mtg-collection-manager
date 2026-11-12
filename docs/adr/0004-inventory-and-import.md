@@ -153,8 +153,8 @@ is read as the line's location (Moxfield has no such column: its tags are
 labels, and a card list has none). The name is matched against the account's
 own locations ignoring case and the white space around it, preferring a
 top-level location over one inside another; a name the account has none of
-is a location the commit makes, at the top level, of kind `binder` (`deck_box`
-for a ManaBox `deck`, `other` for a `list`). A line with no location follows
+is a location the commit makes, at the top level, of kind `binder` for a
+ManaBox `binder` and `other` for any other or unstated `Binder Type`. A line with no location follows
 the import's own `locationId`, so a file with some blank lines is still
 placed. Two lines of one card in different places are two lots, never
 combined; a re-import in `set` mode sets each place to what the file says of
@@ -165,8 +165,7 @@ The preview says where every line goes (`destination` on the row) and which
 locations committing would make (`locations.toCreate`); it makes none itself.
 Commit makes only the locations that a line actually puts cards in, so a
 skipped line makes nothing. The locations made are kept on the batch. Undo
-removes each of them only if it is then empty (no cards, nothing inside), and
-says which (`locations.removed`).
+takes the cards back out and leaves those locations in place, empty.
 
 #### The same file again
 

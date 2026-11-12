@@ -117,7 +117,7 @@ export interface Import {
   mode: 'add' | 'set';
   location: { id: string; name: string } | null;
   summary: ImportSummary;
-  locations: { toCreate: string[]; created: { id: string; name: string }[]; removed: string[] };
+  locations: { toCreate: string[]; created: { id: string; name: string }[] };
   duplicateOf: { id: string; number: number } | null;
 }
 
