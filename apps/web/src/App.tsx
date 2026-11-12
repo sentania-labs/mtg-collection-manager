@@ -4,12 +4,14 @@ import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { Footer } from './components/Footer';
 import { TopBar } from './components/TopBar';
 import { CardSearchView } from './views/CardSearchView';
+import { CollectionView } from './views/CollectionView';
+import { ImportView } from './views/ImportView';
 import { SignInView } from './views/SignInView';
 
 export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
-  const [route, setRoute] = useState<string>('cards');
+  const [route, setRoute] = useState<string>('collection');
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -33,11 +35,19 @@ export const App: React.FC = () => {
   // Sync hash routing
   useEffect(() => {
     const handleHash = () => {
-      const hash = window.location.hash.replace(/^#\/?/, '').split('/')[0] ?? '';
-      if (hash === 'login') {
+      const raw = window.location.hash.replace(/^#\/?/, '');
+      const [base] = raw.split('?');
+      const segment = base?.split('/')[0] ?? '';
+      if (segment === 'login') {
         setRoute('login');
-      } else {
+      } else if (segment === 'collection') {
+        setRoute('collection');
+      } else if (segment === 'import') {
+        setRoute('import');
+      } else if (segment === 'cards') {
         setRoute('cards');
+      } else {
+        setRoute('collection');
       }
     };
 
@@ -59,8 +69,12 @@ export const App: React.FC = () => {
         const meRes = await api.getMe();
         if (meRes?.user) {
           setUser(meRes.user);
-          if (window.location.hash === '#/login' || window.location.hash === '#/setup') {
-            navigate('cards');
+          if (
+            window.location.hash === '#/login' ||
+            window.location.hash === '#/setup' ||
+            !window.location.hash
+          ) {
+            navigate('collection');
           }
         } else {
           navigate('login');
@@ -132,6 +146,10 @@ export const App: React.FC = () => {
                 .catch(() => undefined);
             }}
           />
+        ) : route === 'collection' ? (
+          <CollectionView />
+        ) : route === 'import' ? (
+          <ImportView />
         ) : (
           <CardSearchView />
         )}

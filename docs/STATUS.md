@@ -11,7 +11,7 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 | M2 Card catalog | Done |
 | M3 Inventory and import | Done |
 | M4 Decks and history | Built, in review |
-| M5 Interface | Started. Web shell, sign-in and card search are built; see below |
+| M5 Interface | Started. Web shell, sign-in, card search, collection and import screens are built; see below |
 | M6 Release | Not started |
 
 ## What M1 delivers
@@ -103,7 +103,7 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Undo.** Any committed import can be taken back out, as long as its cards
   are still in the lots it put them in.
 - **Everything the collection and import screens in the mockup need**, from
-  the API. ADR 0004 lists it control by control. No screens yet.
+  the API. ADR 0004 lists it control by control. The screens are built in M5.
 
 ## What M4 delivers
 
@@ -155,10 +155,18 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Sign-in.** Signs in and out against the existing accounts API.
 - **Card search.** A dense table over the catalog search with expandable
   rows showing printings, finishes, prices and legality, and paging.
+- **Collection.** A dense table with search, filters for set, colour, finish
+  and location, sort and paging; rows by card or by lot, each card expanding
+  to its printings with finish, condition, location and quantity. Quantities
+  and locations are edited in place, and cards can be added by hand.
+- **Import.** Paste or upload a ManaBox CSV, Moxfield CSV or card list, choose
+  add or set, preview every line with its classification, fix or skip flagged
+  lines, commit, and undo from the import history. A file already imported
+  shows a warning.
 - **Browser tests.** Playwright specs in `e2e/` run at desktop and phone
   sizes with accessibility checks, against the Vite dev server with the API
   stubbed (`pnpm run test:e2e`). They are not part of CI yet.
-- **Not yet built.** The inventory, deck, history and admin screens.
+- **Not yet built.** The deck, history and admin screens.
 
 ## Configuration
 
@@ -229,8 +237,8 @@ long a deck is left alone before its unsaved changes become a revision.
   ADR 0004 were taken against the 27-card sample.
 - **Moving part of a lot** takes two requests: a new quantity, and an add.
 - **"In decks"** on the collection screen has its data since M4
-  (`POST /decks/usage`). The collection response itself does not carry it.
-- **Inventory screens not built.** The collection and import screens in the mockup are still to come.
+  (`POST /decks/usage`). The collection response does not carry it, and the
+  collection screen does not show it yet.
 
 ## Known gaps in M4
 
