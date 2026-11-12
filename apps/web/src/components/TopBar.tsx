@@ -30,10 +30,10 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="topr">
         <a
           className="brand"
-          href="#/cards"
+          href={user ? '#/collection' : '#/cards'}
           onClick={(e) => {
             e.preventDefault();
-            onNavigate('cards');
+            onNavigate(user ? 'collection' : 'cards');
           }}
           aria-label="Arcana home"
         >
@@ -51,21 +51,16 @@ export const TopBar: React.FC<TopBarProps> = ({
           >
             Cards
           </a>
-          <span
-            className="top-nav-disabled"
-            title="Collection browser will be available in later milestone"
+          <a
+            href="#/collection"
+            aria-current={currentRoute === 'collection' ? 'page' : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('collection');
+            }}
           >
-            <a
-              href="#/collection"
-              aria-disabled="true"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.preventDefault();
-              }}
-            >
-              Collection
-            </a>
-          </span>
+            Collection
+          </a>
           <span className="top-nav-disabled" title="Decks will be available in later milestone">
             <a
               href="#/decks"
@@ -78,18 +73,16 @@ export const TopBar: React.FC<TopBarProps> = ({
               Decks
             </a>
           </span>
-          <span className="top-nav-disabled" title="Import will be available in later milestone">
-            <a
-              href="#/import"
-              aria-disabled="true"
-              tabIndex={-1}
-              onClick={(e) => {
-                e.preventDefault();
-              }}
-            >
-              Import
-            </a>
-          </span>
+          <a
+            href="#/import"
+            aria-current={currentRoute === 'import' ? 'page' : undefined}
+            onClick={(e) => {
+              e.preventDefault();
+              onNavigate('import');
+            }}
+          >
+            Import
+          </a>
         </nav>
 
         <span className="sp" />
