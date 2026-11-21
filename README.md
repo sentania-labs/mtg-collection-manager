@@ -35,7 +35,7 @@ The application is being built behind the prototype, backend first. The mockup i
 - [Deploying](./docs/DEPLOYMENT.md): Docker Compose and Helm, the six environment variables, and loading card data
 - Decisions: [ADR 0001, stack](./docs/adr/0001-stack.md) · [ADR 0002, ownership enforcement](./docs/adr/0002-ownership-enforcement.md) · [ADR 0003, card catalog](./docs/adr/0003-card-catalog.md) · [ADR 0004, inventory and import](./docs/adr/0004-inventory-and-import.md) · [ADR 0005, decks and history](./docs/adr/0005-decks-and-history.md)
 
-What exists so far is the foundation (accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs); the card catalog: every Magic printing from Scryfall's bulk data, searchable locally, with legality, prices and cached images, kept current by a background worker; each account's own inventory: storage locations, lots of cards with a ledger of every change, individually identified copies, a collection to browse and search, and import from ManaBox, Moxfield and plain card lists with a preview, a commit and an undo; and decks: a main deck and sideboard, a printing chosen per card, what you own of each card, a format check, lists pasted in and exported, and a history of immutable revisions that can be compared with each other and restored. The web interface has sign-in, a card search table, a collection browser, and an import flow with preview, commit and undo; the deck and admin screens are still to come.
+What exists so far is the foundation (accounts and sessions, ownership enforced in the database, a versioned API, migrations, health checks and structured logs); the card catalog: every Magic printing from Scryfall's bulk data, searchable locally, with legality, prices and cached images, kept current by a background worker; each account's own inventory: storage locations, lots of cards with a ledger of every change, individually identified copies, a collection to browse and search, and import from ManaBox, Moxfield and plain card lists with a preview, a commit and an undo; and decks: a main deck and sideboard, a printing chosen per card, what you own of each card, a format check, lists pasted in and exported, and a history of immutable revisions that can be compared with each other and restored. The web interface has sign-in, a card search table, a collection browser, and an import flow with preview, commit and undo; the deck editor is still to come. Administrators manage accounts, SMTP, registration and audit events in the admin screens.
 
 Card data and images are provided by [Scryfall](https://scryfall.com). Arcana is not affiliated with or endorsed by Scryfall. Arcana is unofficial Fan Content permitted under the Fan Content Policy. Not approved/endorsed by Wizards. Portions of the materials used are property of Wizards of the Coast. ©Wizards of the Coast LLC.
 
@@ -47,7 +47,7 @@ docker compose up -d --build
 curl http://127.0.0.1:8080/readyz
 ```
 
-On first start, Arcana provisions the initial administrator account automatically from `ADMIN_USERNAME` and `ADMIN_PASSWORD`. Once the administrator exists, those environment variables are no longer read and users sign in directly at `http://127.0.0.1:8080`.
+On first start, Arcana provisions the initial administrator account automatically from `ADMIN_USERNAME` and `ADMIN_PASSWORD`. Once the administrator exists, those environment variables are no longer read. Registration is open by default and users can create accounts with an email address at `http://127.0.0.1:8080`.
 
 The API is described at `http://127.0.0.1:8080/api/v1/openapi.json`. There are no cards until the first sync; [Deploying](./docs/DEPLOYMENT.md#card-data) says how to start one.
 
@@ -86,3 +86,10 @@ Layout: `packages/domain` holds rules with no I/O; `apps/server` is the API serv
 ## GitHub Pages
 
 Open Settings → Pages, and select Deploy from branch → main → /(root). Repository visibility and the organization's Pages entitlements determine whether a public site can be enabled.
+
+
+### Registration and email
+
+Administrators use a separate administrator account and manage users under Administration. Open registration accepts an email address and password; existing usernames still work. Configure SMTP and send a test message in Administration before enabling required email verification. Without SMTP, registration works without verification. Password reset links are available after SMTP has been configured. Keep `APP_SECRET` stable: it protects sessions and the stored SMTP password.
+
+For local development only, `docker compose --profile dev up -d mailpit` starts an SMTP catcher. Configure host `mailpit`, port `1025`, security `none`, and a sender such as `arcana@example.com` when Arcana runs in the same Compose network. Its web interface listens only on localhost. Do not use a real mail service for local testing.

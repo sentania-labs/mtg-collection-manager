@@ -59,6 +59,13 @@ services:
     # No ports: the worker finds its work in the database. Inside the
     # container it answers the image's health check, and nothing else.
 
+  # Development-only local mail catcher. Do not route real email through it.
+  mailpit:
+    profiles: [dev]
+    image: axllent/mailpit:latest
+    ports:
+      - '127.0.0.1:18025:8025'
+
   db:
     image: postgres:17-alpine
     restart: unless-stopped

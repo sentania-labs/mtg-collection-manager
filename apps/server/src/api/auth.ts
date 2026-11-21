@@ -61,6 +61,14 @@ export const authPlugin = fp<{ db: RuntimeDb; sessionKey: Buffer }>((app, option
     if (!resolved) return;
 
     request.auth = { actor, sessionId: resolved.sessionId, user: resolved.user };
+    if (
+      resolved.user.role === 'admin' &&
+      /^\/api\/v1\/(collection|decks|imports|locations)(?:\/|\?|$)/.test(request.raw.url ?? '')
+    ) {
+      throw forbidden(
+        'Administrator accounts cannot use collection, deck or import features. Sign in with a separate user account.',
+      );
+    }
     // Fastify writes the completion line through reply.log.
     request.log = reply.log = request.log.child({ userId: resolved.user.id });
   });

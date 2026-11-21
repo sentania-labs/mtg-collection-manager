@@ -99,8 +99,8 @@ describe('authentication', () => {
       expect(response.json<ErrorBody>().error.code).toBe('validation_failed');
     });
 
-    it('has no sign-up route', async () => {
-      for (const path of ['/auth/register', '/auth/signup', '/users']) {
+    it('has no alternate sign-up route', async () => {
+      for (const path of ['/auth/signup', '/users']) {
         const response = await t.client().request('POST', path, {
           username: 'intruder',
           password: generatePassword(),

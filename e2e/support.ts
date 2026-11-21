@@ -3,8 +3,9 @@ import type { Page } from '@playwright/test';
 export const SAMPLE_USER = {
   id: '018f1a23-4567-789a-bcde-f0123456789a',
   username: 'sentania',
-  role: 'admin',
+  role: 'user',
   disabled: false,
+  emailVerified: false,
 };
 
 export const SAMPLE_CATALOG_STATUS = {

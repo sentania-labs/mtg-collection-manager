@@ -204,10 +204,7 @@ describe('multi-user isolation over HTTP', () => {
 
     it('answers 404 to another account’s identifiers, exactly as to ones that do not exist', async () => {
       const before = await everythingOfHers();
-      for (const [who, client] of [
-        ['another account', bob.client],
-        ['an administrator', admin],
-      ] as const) {
+      for (const [who, client] of [['another account', bob.client]] as const) {
         for (const [method, , path, body] of replays()) {
           const response = await client.request(method, path, body);
           expect(response.statusCode, `${who}: ${method} ${path}: ${response.body}`).toBe(404);
@@ -225,7 +222,7 @@ describe('multi-user isolation over HTTP', () => {
     });
 
     it('shows an account nothing of another’s in any list', async () => {
-      for (const client of [bob.client, admin]) {
+      for (const client of [bob.client]) {
         const api = new Api(client);
         const collection = await api.collection('group=printing&limit=200');
         expect(collection.lots.map((entry) => entry.id)).not.toContain(lot);
@@ -386,10 +383,7 @@ describe('multi-user isolation over HTTP', () => {
 
     it('answers 404 to another account’s identifiers, exactly as to ones that do not exist', async () => {
       const before = await everythingOfHers();
-      for (const [who, client] of [
-        ['another account', bob.client],
-        ['an administrator', admin],
-      ] as const) {
+      for (const [who, client] of [['another account', bob.client]] as const) {
         for (const [method, , path, body] of replays()) {
           const response = await client.request(method, path, body);
           expect(response.statusCode, `${who}: ${method} ${path}: ${response.body}`).toBe(404);
@@ -407,7 +401,7 @@ describe('multi-user isolation over HTTP', () => {
     });
 
     it('shows an account nothing of another’s in any list', async () => {
-      for (const client of [bob.client, admin]) {
+      for (const client of [bob.client]) {
         const api = new DeckApi(client);
         const decks = await api.list();
         expect(decks.map((entry) => entry.id)).not.toContain(deck);

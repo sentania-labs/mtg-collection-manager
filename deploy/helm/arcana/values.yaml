@@ -22,7 +22,7 @@ secret:
   # Name of a Secret you manage yourself. When set, the chart creates no Secret
   # and the values below are ignored. It must hold these keys:
   #   DATABASE_URL       postgres:// connection URL
-  #   APP_SECRET         at least 32 characters; keys sign-in sessions
+  #   APP_SECRET         at least 32 characters; keys sessions and encrypts SMTP password
   #   ADMIN_USERNAME     first administrator; needed on the first start only
   #   ADMIN_PASSWORD     at least 12 characters; needed on the first start only
   #   POSTGRES_PASSWORD  only when postgresql.enabled is true
@@ -32,7 +32,8 @@ secret:
   # Otherwise supply the values and the chart creates the Secret.
   # Generate with: openssl rand -hex 32
   appSecret: ""
-  # The first administrator. Read once, on the first start. Safe to remove
+  # The first administrator, for example admin@example.com. Admin-only: no collection.
+  # Read once, on the first start. Safe to remove
   # from the values after that.
   adminUsername: ""
   adminPassword: ""

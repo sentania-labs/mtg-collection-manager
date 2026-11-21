@@ -9,11 +9,20 @@ export interface User {
   readonly username: string;
   readonly role: UserRole;
   readonly disabled: boolean;
+  readonly emailVerified: boolean;
   readonly createdAt: Date;
   readonly updatedAt: Date;
 }
 
-const USER_COLUMNS = ['id', 'username', 'role', 'disabled_at', 'created_at', 'updated_at'] as const;
+const USER_COLUMNS = [
+  'id',
+  'username',
+  'role',
+  'disabled_at',
+  'email_verified_at',
+  'created_at',
+  'updated_at',
+] as const;
 type UserRow = Pick<Selectable<AppUserTable>, (typeof USER_COLUMNS)[number]>;
 
 function toUser(row: UserRow): User {
@@ -22,6 +31,7 @@ function toUser(row: UserRow): User {
     username: row.username,
     role: row.role,
     disabled: row.disabled_at !== null,
+    emailVerified: row.email_verified_at !== null,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
   };
@@ -93,8 +103,23 @@ export async function updateUserStanding(
   // the same moment cannot both pass the last-administrator check.
   await sql`SELECT pg_advisory_xact_lock(hashtext('arcana.user-standing'))`.execute(scope.trx);
 
+  const account = await scope.trx
+    .selectFrom('app_user')
+    .select('owned_data_count')
+    .where('id', '=', id)
+    .forUpdate()
+    .executeTakeFirst();
+  if (!account) throw notFound('User');
   const current = await getUser(scope, id);
   if (!current) throw notFound('User');
+  if (
+    change.role === 'admin' &&
+    current.role !== 'admin' &&
+    scope.actor.userId !== id &&
+    BigInt(account.owned_data_count) > 0n
+  ) {
+    throw conflict('This account owns collection data. Use a separate administrator account.');
+  }
 
   const next = {
     role: change.role ?? current.role,
@@ -175,12 +200,18 @@ export async function getOwnPasswordHash(scope: ActorScope): Promise<string | un
  */
 export async function lockOwnCredentials(
   scope: ActorScope,
-): Promise<{ passwordHash: string; disabled: boolean } | undefined> {
+): Promise<{ passwordHash: string; disabled: boolean; verificationPending: boolean } | undefined> {
   const row = await scope.trx
     .selectFrom('app_user')
-    .select(['password_hash', 'disabled_at'])
+    .select(['password_hash', 'disabled_at', 'email_verification_pending'])
     .where('id', '=', scope.actor.userId)
     .forShare()
     .executeTakeFirst();
-  return row && { passwordHash: row.password_hash, disabled: row.disabled_at !== null };
+  return (
+    row && {
+      passwordHash: row.password_hash,
+      disabled: row.disabled_at !== null,
+      verificationPending: row.email_verification_pending,
+    }
+  );
 }

@@ -21,7 +21,7 @@ these, and says which one is missing.
 | Variable | What it is |
 |---|---|
 | `DATABASE_URL` | `postgres://` connection URL. See [Database role](#database-role) |
-| `APP_SECRET` | At least 32 characters. Keys sign-in sessions. Changing it signs everyone out. Generate with `openssl rand -hex 32` |
+| `APP_SECRET` | At least 32 characters. Keys sign-in sessions and encrypts the SMTP password. Changing it signs everyone out and requires SMTP credentials to be re-entered. Generate with `openssl rand -hex 32` |
 | `ADMIN_USERNAME` | The first administrator. Read once, on the first start |
 | `ADMIN_PASSWORD` | At least 12 characters. Read once, on the first start |
 | `TRUSTED_PROXY_HOPS` | Optional. How many reverse proxies are in front, `0` to `10`. See [Behind a reverse proxy](#behind-a-reverse-proxy) |
@@ -408,3 +408,11 @@ with a backup in hand. It leaves the `arcana_app` role in place, because roles
 are shared across the whole PostgreSQL server. It also leaves the job queue's
 `pgboss` schema, which the worker manages itself; `DROP SCHEMA pgboss CASCADE`
 removes it once no worker is running.
+
+## Registration, administration and email
+
+Registration is open by default. Administrators can close it under Administration → Settings. New registrations use an email address and password. Until SMTP has been configured and tested, registration works without email verification. To require verification, configure host, port, security, credentials, sender and the public Arcana URL, send a test message, then enable verification. Use the public HTTPS URL in production, so links go to the installation rather than a request-supplied host. Password reset is available after SMTP is configured. Test and verification messages contain links with expiring, single-use tokens.
+
+The SMTP password is encrypted using a key derived from `APP_SECRET` and is never returned by the API. Keep `APP_SECRET` stable and backed up. If it changes, all sessions end and the SMTP password must be entered again and tested. SMTP settings are installation settings rather than Helm values; set them in the administrator interface after deploying. The optional Compose `dev` profile supplies a local Mailpit catcher for development, with its web UI bound to localhost port 18025.
+
+Administrator accounts are for administration and cannot access collection, deck, location or import endpoints. Existing data is preserved. If the first administrator already owns data, sign in and create a **separate** administrator account, sign in as that new administrator, and change the original account's role to user. The original account keeps its data under the same owner ID and can then use it normally. An account with owned data cannot be promoted; create a separate administrator instead. Keep at least one enabled administrator.

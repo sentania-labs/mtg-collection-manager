@@ -173,6 +173,8 @@ describe('administration', () => {
         'decks.auto_revision_idle_minutes',
         'log.level',
         'network.trusted_proxy_hops',
+        'registration.enabled',
+        'registration.require_verification',
         'session.lifetime_hours',
       ]);
       for (const setting of body.settings) {

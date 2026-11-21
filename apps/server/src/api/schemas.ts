@@ -53,6 +53,7 @@ export const userSchema = z.object({
   username: z.string(),
   role: roleSchema,
   disabled: z.boolean(),
+  emailVerified: z.boolean(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });

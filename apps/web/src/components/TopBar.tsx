@@ -30,60 +30,62 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="topr">
         <a
           className="brand"
-          href={user ? '#/collection' : '#/cards'}
+          href={user?.role === 'admin' ? '#/admin' : user ? '#/collection' : '#/cards'}
           onClick={(e) => {
             e.preventDefault();
-            onNavigate(user ? 'collection' : 'cards');
+            onNavigate(user?.role === 'admin' ? 'admin' : user ? 'collection' : 'cards');
           }}
           aria-label="Arcana home"
         >
           ARC<em>ANA</em>
         </a>
 
-        <nav aria-label="Primary">
-          <a
-            href="#/cards"
-            aria-current={currentRoute === 'cards' ? 'page' : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('cards');
-            }}
-          >
-            Cards
-          </a>
-          <a
-            href="#/collection"
-            aria-current={currentRoute === 'collection' ? 'page' : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('collection');
-            }}
-          >
-            Collection
-          </a>
-          <span className="top-nav-disabled" title="Decks will be available in later milestone">
+        {user?.role !== 'admin' && (
+          <nav aria-label="Primary">
             <a
-              href="#/decks"
-              aria-disabled="true"
-              tabIndex={-1}
+              href="#/cards"
+              aria-current={currentRoute === 'cards' ? 'page' : undefined}
               onClick={(e) => {
                 e.preventDefault();
+                onNavigate('cards');
               }}
             >
-              Decks
+              Cards
             </a>
-          </span>
-          <a
-            href="#/import"
-            aria-current={currentRoute === 'import' ? 'page' : undefined}
-            onClick={(e) => {
-              e.preventDefault();
-              onNavigate('import');
-            }}
-          >
-            Import
-          </a>
-        </nav>
+            <a
+              href="#/collection"
+              aria-current={currentRoute === 'collection' ? 'page' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('collection');
+              }}
+            >
+              Collection
+            </a>
+            <span className="top-nav-disabled" title="Decks will be available in later milestone">
+              <a
+                href="#/decks"
+                aria-disabled="true"
+                tabIndex={-1}
+                onClick={(e) => {
+                  e.preventDefault();
+                }}
+              >
+                Decks
+              </a>
+            </span>
+            <a
+              href="#/import"
+              aria-current={currentRoute === 'import' ? 'page' : undefined}
+              onClick={(e) => {
+                e.preventDefault();
+                onNavigate('import');
+              }}
+            >
+              Import
+            </a>
+          </nav>
+        )}
 
         <span className="sp" />
 

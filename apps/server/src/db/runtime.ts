@@ -82,6 +82,46 @@ export class RuntimeDb {
     return result.rows[0];
   }
 
+  async register(
+    username: string,
+    hash: string,
+    tokenHash: Buffer,
+    verify: boolean,
+  ): Promise<string | null> {
+    const result = await sql<{
+      id: string | null;
+    }>`SELECT auth_register(${username}, ${hash}, ${tokenHash}, ${verify}) AS id`.execute(
+      this.#kysely,
+    );
+    return result.rows[0]?.id ?? null;
+  }
+
+  async issueToken(
+    username: string,
+    purpose: 'verify' | 'reset',
+    tokenHash: Buffer,
+  ): Promise<boolean> {
+    const result = await sql<{
+      issued: boolean;
+    }>`SELECT auth_issue_token(${username}, ${purpose}, ${tokenHash}) AS issued`.execute(
+      this.#kysely,
+    );
+    return result.rows[0]?.issued ?? false;
+  }
+
+  async consumeToken(
+    tokenHash: Buffer,
+    purpose: 'verify' | 'reset',
+    passwordHash: string | null,
+  ): Promise<string | null> {
+    const result = await sql<{
+      consumed: string | null;
+    }>`SELECT auth_consume_token(${tokenHash}, ${purpose}, ${passwordHash}) AS consumed`.execute(
+      this.#kysely,
+    );
+    return result.rows[0]?.consumed ?? null;
+  }
+
   /** Read access to the tables that hold no account's data. */
   get global(): Kysely<GlobalTables> {
     return this.#kysely;

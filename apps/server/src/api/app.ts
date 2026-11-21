@@ -65,6 +65,7 @@ export interface ApiContext {
   /** Setting values the server started with, which stand in for defaults. */
   readonly startupSettings: Partial<SettingValues>;
   readonly signInThrottle: SignInThrottle;
+  readonly registrationThrottle: SignInThrottle;
   /** Wrong current passwords per account on the change-password route. */
   readonly passwordThrottle: FailureThrottle;
   /** Called after an administrator changes a setting, with the new values. */
@@ -204,6 +205,7 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
     sessionKey: options.sessionKey,
     startupSettings,
     signInThrottle: new SignInThrottle(signInLimits, () => trustedProxyHops > 0),
+    registrationThrottle: new SignInThrottle(signInLimits, () => trustedProxyHops > 0),
     passwordThrottle: new FailureThrottle({
       freeFailures: signInLimits.perUsername,
       baseDelayMs: 1_000,

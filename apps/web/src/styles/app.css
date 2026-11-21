@@ -194,6 +194,9 @@ main:focus-visible {
   line-height: 24px;
 }
 
+input:not([type]),
+input[type='email'],
+input[type='url'],
 input[type='text'],
 input[type='search'],
 input[type='password'],
@@ -997,6 +1000,9 @@ kbd {
   .t .st button {
     margin: -6px 0;
   }
+  input:not([type]),
+  input[type='email'],
+  input[type='url'],
   input[type='text'],
   input[type='search'],
   input[type='password'],
@@ -1075,4 +1081,43 @@ kbd {
     border-top-color: #777;
     border-style: dotted;
   }
+}
+
+.admin-tabs,
+.admin-actions,
+.admin-fields {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  align-items: end;
+  margin: 12px 0;
+}
+.admin-fields label {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  flex: 1 1 180px;
+}
+.admin-fields input,
+.admin-fields select {
+  width: 100%;
+}
+.admin-list {
+  display: grid;
+  gap: 8px;
+  margin-top: 12px;
+}
+.admin-card {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  border: 1px solid var(--line2);
+  padding: 10px;
+  overflow-wrap: anywhere;
+}
+.auth-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  margin-top: 16px;
 }

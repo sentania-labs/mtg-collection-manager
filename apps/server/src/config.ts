@@ -34,7 +34,7 @@ const envSchema = z.object({
 
 export interface Config {
   readonly databaseUrl: string;
-  /** Keys sessions and, later, encrypts stored secrets. Changing it signs everyone out. */
+  /** Keys sessions and encrypts the stored SMTP password. Changing it signs everyone out and requires SMTP credentials to be re-entered. */
   readonly appSecret: string;
   readonly adminUsername: string | undefined;
   readonly adminPassword: string | undefined;

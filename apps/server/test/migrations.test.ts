@@ -69,6 +69,7 @@ describe('migrations', () => {
         'app_setting',
         'app_user',
         'audit_event',
+        'auth_action_token',
         'card_set',
         'catalog_sync',
         'deck',
@@ -165,6 +166,47 @@ describe('migrations', () => {
       const status = await migrationStatus(client, migrations);
       expect(status.applied.length).toBe(migrations.length);
     });
+  });
+});
+
+describe('administrator data upgrade', () => {
+  it('preserves existing owned data and accounts for it when upgrading', async () => {
+    const database = await createTestDatabase({ migrated: false });
+    try {
+      const migrations = await loadMigrations();
+      await database.asOwner(async (client) => {
+        await migrateUp(
+          client,
+          migrations.filter((migration) => migration.version <= 5),
+        );
+        const row = await client.query<{ id: string }>(
+          "INSERT INTO app_user(username, role, password_hash) VALUES ('oldadmin', 'admin', 'hash') RETURNING id",
+        );
+        const id = row.rows[0]?.id ?? '';
+        await client.query('BEGIN');
+        await client.query('SET LOCAL ROLE arcana_app');
+        await client.query("SELECT set_config('app.user_id', $1, true)", [id]);
+        await client.query(
+          "INSERT INTO location(owner_id, name, kind) VALUES ($1, 'Old binder', 'binder')",
+          [id],
+        );
+        await client.query('COMMIT');
+        await migrateUp(client, migrations);
+        const updated = await client.query<{ role: string; owned_data_count: string }>(
+          'SELECT role, owned_data_count FROM app_user WHERE id = $1',
+          [id],
+        );
+        expect(updated.rows[0]).toEqual({ role: 'admin', owned_data_count: '1' });
+        await client.query('BEGIN');
+        await client.query('SET LOCAL ROLE arcana_app');
+        await client.query("SELECT set_config('app.user_id', $1, true)", [id]);
+        const locations = await client.query<{ name: string }>('SELECT name FROM location');
+        expect(locations.rows).toEqual([{ name: 'Old binder' }]);
+        await client.query('ROLLBACK');
+      });
+    } finally {
+      await database.drop();
+    }
   });
 });
 

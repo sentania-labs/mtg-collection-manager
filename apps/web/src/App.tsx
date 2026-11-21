@@ -6,6 +6,7 @@ import { TopBar } from './components/TopBar';
 import { CardSearchView } from './views/CardSearchView';
 import { CollectionView } from './views/CollectionView';
 import { ImportView } from './views/ImportView';
+import { AdminView } from './views/AdminView';
 import { SignInView } from './views/SignInView';
 
 export const App: React.FC = () => {
@@ -74,14 +75,22 @@ export const App: React.FC = () => {
             window.location.hash === '#/setup' ||
             !window.location.hash
           ) {
-            navigate('collection');
+            navigate(meRes.user.role === 'admin' ? 'admin' : 'collection');
           }
         } else {
-          navigate('login');
+          if (
+            !window.location.hash.startsWith('#verify=') &&
+            !window.location.hash.startsWith('#reset=')
+          )
+            navigate('login');
         }
       } catch {
         // Fallback to login
-        navigate('login');
+        if (
+          !window.location.hash.startsWith('#verify=') &&
+          !window.location.hash.startsWith('#reset=')
+        )
+          navigate('login');
       } finally {
         setAuthChecking(false);
       }
@@ -136,7 +145,7 @@ export const App: React.FC = () => {
           <SignInView
             onSuccess={(authedUser) => {
               setUser(authedUser);
-              navigate('cards');
+              navigate(authedUser.role === 'admin' ? 'admin' : 'cards');
               // Reload catalog status once signed in
               api
                 .getCatalogStatus()
@@ -146,6 +155,8 @@ export const App: React.FC = () => {
                 .catch(() => undefined);
             }}
           />
+        ) : user.role === 'admin' ? (
+          <AdminView />
         ) : route === 'collection' ? (
           <CollectionView />
         ) : route === 'import' ? (
@@ -159,7 +170,6 @@ export const App: React.FC = () => {
 
       {settingsOpen && user && (
         <AccountSettingsModal
-          user={user}
           density={density}
           onDensityChange={setDensity}
           onClose={() => {
