@@ -365,8 +365,7 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ password }),
     }),
-  markUserVerified: (id: string) =>
-    request(`/api/v1/admin/users/${id}/verify`, { method: 'POST' }),
+  markUserVerified: (id: string) => request(`/api/v1/admin/users/${id}/verify`, { method: 'POST' }),
   resendVerification: (id: string) =>
     request(`/api/v1/admin/users/${id}/resend-verification`, { method: 'POST' }),
   getSmtp: () => request<{ smtp: SmtpSettings | null }>('/api/v1/admin/smtp'),

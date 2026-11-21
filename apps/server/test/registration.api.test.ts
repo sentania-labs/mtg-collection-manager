@@ -46,7 +46,9 @@ describe('registration and administrator boundaries', () => {
     expect((await admin.request('POST', `/admin/users/${stuckId}/verify`)).statusCode).toBe(204);
     expect((await stuck.login(stuckLogin)).statusCode).toBe(200);
     expect((await admin.request('POST', `/admin/users/${stuckId}/verify`)).statusCode).toBe(400);
-    expect((await admin.request('GET', '/admin/audit-events')).body).toContain('user.email_verified');
+    expect((await admin.request('GET', '/admin/audit-events')).body).toContain(
+      'user.email_verified',
+    );
 
     await register('forgot@example.com', generatePassword());
     const reset = newSessionToken();

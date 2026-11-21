@@ -37,6 +37,8 @@ through `GET` and `PUT /api/v1/admin/settings`:
 
 | Setting | Default | |
 |---|---|---|
+| `registration.enabled` | `true` | Whether new accounts can register. See [Registration, administration and email](#registration-administration-and-email) |
+| `registration.require_verification` | `false` | Whether a new account must verify its email before signing in. It can only be turned on after an SMTP test succeeds |
 | `session.lifetime_hours` | 720 | How long a sign-in lasts |
 | `log.level` | `info` | `debug`, `info`, `warn` or `error` |
 | `network.trusted_proxy_hops` | `0`, or `TRUSTED_PROXY_HOPS` | How many reverse proxies sit in front, `0` to `10`. See below |
