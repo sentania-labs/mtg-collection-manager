@@ -27,6 +27,7 @@ permissions:
 env:
   IMAGE: ghcr.io/sentania-labs/arcana
   PACKAGE: arcana
+  MANIFEST_TYPES: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json
   VERSION: ${{ inputs.tag || github.ref_name }}
 
 jobs:
@@ -74,17 +75,18 @@ jobs:
           # Only a clear "not there" counts as absent. Any other answer stops
           # the run, so a registry hiccup can never lead to pushing over a
           # version that exists.
-          api() {
-            curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
-              --header "Authorization: Bearer $1" "$2"
-          }
-          package="$(api "$GITHUB_TOKEN" \
+          package="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GITHUB_TOKEN" \
             "https://api.github.com/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/$PACKAGE")"
           if [ "$package" = 404 ]; then
             echo "the $PACKAGE package does not exist yet"
             published=false
           else
-            manifest="$(api "$(printf %s "$GITHUB_TOKEN" | base64 --wrap 0)" \
+            # Every manifest type is accepted: asked without them, the
+            # registry answers 404 for a manifest it holds in another format.
+            manifest="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --header "Authorization: Bearer $(printf %s "$GITHUB_TOKEN" | base64 --wrap 0)" \
+              --header "Accept: $MANIFEST_TYPES" \
               "https://ghcr.io/v2/$GITHUB_REPOSITORY_OWNER/$PACKAGE/manifests/$VERSION")"
             case "$manifest" in
               200) published=true ;;
@@ -128,12 +130,13 @@ jobs:
           echo "\`$IMAGE:$VERSION@$digest\`" >> "$GITHUB_STEP_SUMMARY"
 
   latest:
-    name: Point latest at the highest version
+    name: Point latest at the highest published version
     needs: publish
     runs-on: ubuntu-24.04
     timeout-minutes: 10
-    # One at a time across every tag, so two releases in flight cannot leave
-    # `latest` on the lower one.
+    # One at a time across every tag. A waiting run can be replaced by a newer
+    # one, which is why every run settles `latest` for all versions and not
+    # only for its own.
     concurrency:
       group: image-latest
       cancel-in-progress: false
@@ -151,23 +154,35 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
         run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
 
-      - name: Retag in the registry when this is the highest version on main
+      - name: Retag in the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
         run: |
-          # `latest` follows the highest version, not the most recent push.
-          # Tags are read now, not when the run started, and only tags on main
-          # count, since those are the only ones this workflow publishes.
+          # `latest` follows the highest published version, not the most
+          # recent push. Tags are read now, not when the run started. Only
+          # tags on main count, since those are the only ones published.
           git fetch --tags --force origin
-          highest=""
           for tag in $(git tag --list | grep --extended-regexp '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort --reverse); do
-            if git merge-base --is-ancestor "$tag" origin/main; then
-              highest="$tag"
-              break
-            fi
+            git merge-base --is-ancestor "$tag" origin/main || continue
+            manifest="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --header "Authorization: Bearer $(printf %s "$GITHUB_TOKEN" | base64 --wrap 0)" \
+              --header "Accept: $MANIFEST_TYPES" \
+              "https://ghcr.io/v2/$GITHUB_REPOSITORY_OWNER/$PACKAGE/manifests/$tag")"
+            case "$manifest" in
+              200)
+                # A copy of the published manifest inside the registry: the
+                # same digest, and safe to repeat.
+                docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$tag"
+                echo "latest is $tag"
+                exit 0
+                ;;
+              # Tagged but not published (its run failed, or is still going).
+              404) echo "$tag is not published; looking at the next one down" ;;
+              *)
+                echo "::error::could not tell whether $IMAGE:$tag exists (HTTP $manifest)"
+                exit 1
+                ;;
+            esac
           done
-          if [ "$highest" = "$VERSION" ]; then
-            # A copy of the published manifest inside the registry: the same
-            # digest, and safe to repeat.
-            docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$VERSION"
-          else
-            echo "latest stays where it is: the highest version on main is $highest"
-          fi
+          echo "::error::no published version found on main"
+          exit 1
