@@ -1,9 +1,3 @@
-DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['location','inventory_lot','physical_copy','import_batch','import_row','inventory_ledger','deck','deck_entry','deck_revision','deck_revision_entry'] LOOP
-    EXECUTE format('DROP TRIGGER account_owned_data_count ON %I', t);
-  END LOOP;
-END $$;
-DROP FUNCTION account_owned_data_counter();
 CREATE OR REPLACE FUNCTION app_user_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
   IF NEW.id <> OLD.id OR NEW.created_at <> OLD.created_at THEN RAISE EXCEPTION 'account id and creation time cannot change' USING ERRCODE = 'insufficient_privilege'; END IF;
@@ -13,4 +7,4 @@ BEGIN
   END IF;
   RETURN NEW;
 END $$;
-ALTER TABLE app_user DROP COLUMN owned_data_count;
+DROP FUNCTION account_owns_data(uuid);

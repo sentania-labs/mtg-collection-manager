@@ -62,7 +62,7 @@ services:
   # Development-only local mail catcher. Do not route real email through it.
   mailpit:
     profiles: [dev]
-    image: axllent/mailpit:latest
+    image: axllent/mailpit:v1.34.0
     ports:
       - '127.0.0.1:18025:8025'
 

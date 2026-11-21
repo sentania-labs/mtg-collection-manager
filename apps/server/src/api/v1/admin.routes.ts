@@ -18,6 +18,7 @@ import {
   createUser,
   getUser,
   listUsers,
+  markEmailVerified,
   setPassword,
   updateUserStanding,
 } from '../../identity/users.js';
@@ -203,6 +204,34 @@ export const adminRoutes =
             action: 'user.password_reset',
             targetType: 'user',
             targetId: request.params.id,
+          });
+        });
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.post(
+      '/users/:id/verify',
+      {
+        schema: {
+          tags: ['admin'],
+          summary: 'Mark an account’s email as verified',
+          description:
+            'Lets an account that is waiting for verification sign in without its emailed link.',
+          params: idParams,
+          response: { 204: z.null(), 400: errors[400], 404: errors[404], ...adminErrors },
+        },
+      },
+      async (request, reply) => {
+        await context.db.withActor(requireAuth(request).actor, async (scope) => {
+          const user = await getUser(scope, request.params.id);
+          if (!user) throw notFound('User');
+          if (!(await markEmailVerified(scope, user.id)))
+            throw invalid('This account is already verified.');
+          await recordAudit(scope, {
+            action: 'user.email_verified',
+            targetType: 'user',
+            targetId: user.id,
           });
         });
         return reply.code(204).send(null);

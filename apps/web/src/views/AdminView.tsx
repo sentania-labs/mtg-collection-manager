@@ -196,14 +196,27 @@ export function AdminView() {
                       Reset password
                     </button>
                     {!u.emailVerified && (
-                      <button
-                        className="btn"
-                        onClick={() =>
-                          void run(() => api.resendVerification(u.id), 'Verification message sent.')
-                        }
-                      >
-                        Resend verification
-                      </button>
+                      <>
+                        <button
+                          className="btn"
+                          onClick={() =>
+                            void run(
+                              () => api.resendVerification(u.id),
+                              'Verification message sent.',
+                            )
+                          }
+                        >
+                          Resend verification
+                        </button>
+                        <button
+                          className="btn"
+                          onClick={() =>
+                            void run(() => api.markUserVerified(u.id), 'Email marked as verified.')
+                          }
+                        >
+                          Mark as verified
+                        </button>
+                      </>
                     )}
                   </div>
                 </article>

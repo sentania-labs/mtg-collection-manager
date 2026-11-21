@@ -55,7 +55,8 @@ BEGIN
   IF p_purpose = 'verify' THEN
     UPDATE public.app_user SET email_verified_at = now(), email_verification_pending = false, updated_at = now() WHERE id = uid AND disabled_at IS NULL;
   ELSE
-    UPDATE public.app_user SET password_hash = p_password_hash, sessions_valid_after = clock_timestamp(), updated_at = now()
+    UPDATE public.app_user SET password_hash = p_password_hash, sessions_valid_after = clock_timestamp(), updated_at = now(),
+      email_verified_at = COALESCE(email_verified_at, now()), email_verification_pending = false
       WHERE id = uid AND disabled_at IS NULL;
     IF NOT FOUND THEN RETURN NULL; END IF;
     DELETE FROM public.auth_action_token WHERE user_id = uid AND purpose = 'reset';
@@ -64,6 +65,18 @@ BEGIN
   IF NOT FOUND THEN RETURN NULL; END IF;
   RETURN uid;
 END $$;
+CREATE FUNCTION admin_mark_email_verified(p_user uuid)
+RETURNS boolean LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
+BEGIN
+  IF NOT public.app_actor_is_admin() THEN RETURN false; END IF;
+  UPDATE public.app_user SET email_verified_at = now(), email_verification_pending = false, updated_at = now()
+    WHERE id = p_user AND email_verified_at IS NULL;
+  IF NOT FOUND THEN RETURN false; END IF;
+  DELETE FROM public.auth_action_token WHERE user_id = p_user AND purpose = 'verify';
+  RETURN true;
+END $$;
+REVOKE ALL ON FUNCTION admin_mark_email_verified(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION admin_mark_email_verified(uuid) TO arcana_app;
 REVOKE ALL ON FUNCTION auth_register(text,text,bytea,boolean) FROM PUBLIC;
 REVOKE ALL ON FUNCTION auth_issue_token(text,text,bytea) FROM PUBLIC;
 REVOKE ALL ON FUNCTION auth_consume_token(bytea,text,text) FROM PUBLIC;

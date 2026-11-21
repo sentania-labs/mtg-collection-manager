@@ -1,3 +1,4 @@
+DROP FUNCTION admin_mark_email_verified(uuid);
 DROP FUNCTION auth_consume_token(bytea,text,text);
 DROP FUNCTION auth_issue_token(text,text,bytea);
 DROP FUNCTION auth_register(text,text,bytea,boolean);

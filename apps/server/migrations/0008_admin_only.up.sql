@@ -1,44 +1,34 @@
--- Count owner data without giving administrators access to another account's rows.
--- Briefly lift FORCE for this migration's backfill; all tables are locked by
--- ALTER TABLE until the transaction commits and FORCE is restored below.
-ALTER TABLE app_user ADD COLUMN owned_data_count bigint NOT NULL DEFAULT 0 CHECK (owned_data_count >= 0);
-DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['location','inventory_lot','physical_copy','import_batch','import_row','inventory_ledger','deck','deck_entry','deck_revision','deck_revision_entry'] LOOP
-    EXECUTE format('ALTER TABLE %I NO FORCE ROW LEVEL SECURITY', t);
-    EXECUTE format('UPDATE app_user u SET owned_data_count = owned_data_count + x.n FROM (SELECT owner_id, count(*) AS n FROM %I GROUP BY owner_id) x WHERE x.owner_id = u.id', t);
-    EXECUTE format('ALTER TABLE %I FORCE ROW LEVEL SECURITY', t);
-  END LOOP;
-END $$;
-CREATE FUNCTION account_owned_data_counter() RETURNS trigger LANGUAGE plpgsql SECURITY DEFINER SET search_path = '' AS $$
-DECLARE is_admin boolean;
+-- Whether an account owns collection data, decided only when it is promoted.
+-- The function runs as the caller, so row-level security still applies: it
+-- looks through the target account's own policy view and returns one boolean,
+-- never a row. Only an administrator may ask.
+CREATE FUNCTION account_owns_data(p_user uuid) RETURNS boolean LANGUAGE plpgsql SET search_path = '' AS $$
+DECLARE prior text; owns boolean;
 BEGIN
-  IF TG_OP = 'INSERT' THEN
-    UPDATE public.app_user SET owned_data_count = owned_data_count + 1 WHERE id = NEW.owner_id RETURNING role = 'admin' INTO is_admin;
-    IF is_admin THEN RAISE EXCEPTION 'Administrator accounts cannot own collection data. Use a separate user account.' USING ERRCODE = 'check_violation'; END IF;
-    RETURN NEW;
+  IF NOT public.app_actor_is_admin() THEN
+    RAISE EXCEPTION 'only an administrator can ask this' USING ERRCODE = 'insufficient_privilege';
   END IF;
-  UPDATE public.app_user SET owned_data_count = owned_data_count - 1 WHERE id = OLD.owner_id;
-  RETURN OLD;
+  prior := pg_catalog.current_setting('app.user_id', true);
+  PERFORM pg_catalog.set_config('app.user_id', p_user::pg_catalog.text, true);
+  owns := EXISTS (SELECT 1 FROM public.location) OR EXISTS (SELECT 1 FROM public.inventory_lot) OR EXISTS (SELECT 1 FROM public.physical_copy) OR EXISTS (SELECT 1 FROM public.import_batch) OR EXISTS (SELECT 1 FROM public.import_row) OR EXISTS (SELECT 1 FROM public.inventory_ledger) OR EXISTS (SELECT 1 FROM public.deck) OR EXISTS (SELECT 1 FROM public.deck_entry) OR EXISTS (SELECT 1 FROM public.deck_revision) OR EXISTS (SELECT 1 FROM public.deck_revision_entry);
+  PERFORM pg_catalog.set_config('app.user_id', COALESCE(prior, ''), true);
+  RETURN owns;
 END $$;
-REVOKE ALL ON FUNCTION account_owned_data_counter() FROM PUBLIC;
-DO $$ DECLARE t text; BEGIN
-  FOREACH t IN ARRAY ARRAY['location','inventory_lot','physical_copy','import_batch','import_row','inventory_ledger','deck','deck_entry','deck_revision','deck_revision_entry'] LOOP
-    EXECUTE format('CREATE TRIGGER account_owned_data_count AFTER INSERT OR DELETE ON %I FOR EACH ROW EXECUTE FUNCTION account_owned_data_counter()', t);
-  END LOOP;
-END $$;
+REVOKE ALL ON FUNCTION account_owns_data(uuid) FROM PUBLIC;
+GRANT EXECUTE ON FUNCTION account_owns_data(uuid) TO arcana_app;
 CREATE OR REPLACE FUNCTION app_user_guard() RETURNS trigger LANGUAGE plpgsql SET search_path = '' AS $$
 BEGIN
   IF NEW.id <> OLD.id OR NEW.created_at <> OLD.created_at THEN
     RAISE EXCEPTION 'account id and creation time cannot change' USING ERRCODE = 'insufficient_privilege';
   END IF;
   IF current_user = 'arcana_app' THEN
-    IF NEW.owned_data_count <> OLD.owned_data_count OR NEW.email_verified_at IS DISTINCT FROM OLD.email_verified_at OR NEW.email_verification_pending <> OLD.email_verification_pending THEN
+    IF NEW.email_verified_at IS DISTINCT FROM OLD.email_verified_at OR NEW.email_verification_pending <> OLD.email_verification_pending THEN
       RAISE EXCEPTION 'account metadata cannot be changed directly' USING ERRCODE = 'insufficient_privilege';
     END IF;
     IF NOT public.app_actor_is_admin() AND (NEW.username <> OLD.username OR NEW.role <> OLD.role OR NEW.disabled_at IS DISTINCT FROM OLD.disabled_at) THEN
       RAISE EXCEPTION 'only an administrator can change an account''s name, role or status' USING ERRCODE = 'insufficient_privilege';
     END IF;
-    IF NEW.role = 'admin' AND OLD.role <> 'admin' AND OLD.owned_data_count > 0 THEN
+    IF NEW.role = 'admin' AND OLD.role <> 'admin' AND public.account_owns_data(OLD.id) THEN
       RAISE EXCEPTION 'This account owns collection data. Use a separate administrator account.' USING ERRCODE = 'check_violation';
     END IF;
   END IF;

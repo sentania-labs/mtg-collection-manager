@@ -90,6 +90,6 @@ Open Settings → Pages, and select Deploy from branch → main → /(root). Rep
 
 ### Registration and email
 
-Administrators use a separate administrator account and manage users under Administration. Open registration accepts an email address and password; existing usernames still work. Configure SMTP and send a test message in Administration before enabling required email verification. Without SMTP, registration works without verification. Password reset links are available after SMTP has been configured. Keep `APP_SECRET` stable: it protects sessions and the stored SMTP password.
+Administrators use a separate administrator account and manage users under Administration. Open registration accepts an email address and password; existing usernames still work. Configure SMTP and send a test message in Administration before enabling required email verification. Without SMTP, registration works without verification. Password reset links are available after SMTP has been configured, and using one also verifies the account. An administrator can mark a waiting account as verified from Administration if its email cannot be delivered. Keep `APP_SECRET` stable: it protects sessions and the stored SMTP password.
 
 For local development only, `docker compose --profile dev up -d mailpit` starts an SMTP catcher. Configure host `mailpit`, port `1025`, security `none`, and a sender such as `arcana@example.com` when Arcana runs in the same Compose network. Its web interface listens only on localhost. Do not use a real mail service for local testing.

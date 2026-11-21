@@ -103,22 +103,22 @@ export async function updateUserStanding(
   // the same moment cannot both pass the last-administrator check.
   await sql`SELECT pg_advisory_xact_lock(hashtext('arcana.user-standing'))`.execute(scope.trx);
 
-  const account = await scope.trx
+  const locked = await scope.trx
     .selectFrom('app_user')
-    .select('owned_data_count')
+    .select('id')
     .where('id', '=', id)
     .forUpdate()
     .executeTakeFirst();
-  if (!account) throw notFound('User');
+  if (!locked) throw notFound('User');
   const current = await getUser(scope, id);
   if (!current) throw notFound('User');
-  if (
-    change.role === 'admin' &&
-    current.role !== 'admin' &&
-    scope.actor.userId !== id &&
-    BigInt(account.owned_data_count) > 0n
-  ) {
-    throw conflict('This account owns collection data. Use a separate administrator account.');
+  if (change.role === 'admin' && current.role !== 'admin') {
+    const owns = await sql<{
+      owns: boolean;
+    }>`SELECT account_owns_data(${id}::uuid) AS owns`.execute(scope.trx);
+    if (owns.rows[0]?.owns) {
+      throw conflict('This account owns collection data. Use a separate administrator account.');
+    }
   }
 
   const next = {
@@ -149,6 +149,14 @@ export async function updateUserStanding(
     .executeTakeFirst();
   if (!row) throw notFound('User');
   return toUser(row);
+}
+
+/** Marks an account's email as verified by administrator decision. False when it already was. */
+export async function markEmailVerified(scope: ActorScope, id: string): Promise<boolean> {
+  const result = await sql<{
+    marked: boolean;
+  }>`SELECT admin_mark_email_verified(${id}::uuid) AS marked`.execute(scope.trx);
+  return result.rows[0]?.marked ?? false;
 }
 
 /**

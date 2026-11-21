@@ -170,7 +170,7 @@ describe('migrations', () => {
 });
 
 describe('administrator data upgrade', () => {
-  it('preserves existing owned data and accounts for it when upgrading', async () => {
+  it('preserves existing owned data when upgrading', async () => {
     const database = await createTestDatabase({ migrated: false });
     try {
       const migrations = await loadMigrations();
@@ -192,11 +192,11 @@ describe('administrator data upgrade', () => {
         );
         await client.query('COMMIT');
         await migrateUp(client, migrations);
-        const updated = await client.query<{ role: string; owned_data_count: string }>(
-          'SELECT role, owned_data_count FROM app_user WHERE id = $1',
+        const updated = await client.query<{ role: string }>(
+          'SELECT role FROM app_user WHERE id = $1',
           [id],
         );
-        expect(updated.rows[0]).toEqual({ role: 'admin', owned_data_count: '1' });
+        expect(updated.rows[0]).toEqual({ role: 'admin' });
         await client.query('BEGIN');
         await client.query('SET LOCAL ROLE arcana_app');
         await client.query("SELECT set_config('app.user_id', $1, true)", [id]);

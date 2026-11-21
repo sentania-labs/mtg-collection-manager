@@ -26,6 +26,46 @@ describe('registration and administrator boundaries', () => {
     );
   });
 
+  it('lets an administrator mark a pending account verified, and a reset link does the same', async () => {
+    const key = deriveKey(t.config.appSecret, 'session-token');
+    const admin = await t.adminClient();
+    const register = async (email: string, password: string) =>
+      t.db.register(
+        email,
+        await hashPassword(password),
+        hashSessionToken(key, newSessionToken()),
+        true,
+      );
+
+    const stuckPassword = generatePassword();
+    const stuckId = await register('stuck@example.com', stuckPassword);
+    const stuck = t.client();
+    const stuckLogin = { username: 'stuck@example.com', password: stuckPassword };
+    expect((await stuck.login(stuckLogin)).statusCode).toBe(401);
+    expect((await stuck.request('POST', `/admin/users/${stuckId}/verify`)).statusCode).toBe(401);
+    expect((await admin.request('POST', `/admin/users/${stuckId}/verify`)).statusCode).toBe(204);
+    expect((await stuck.login(stuckLogin)).statusCode).toBe(200);
+    expect((await admin.request('POST', `/admin/users/${stuckId}/verify`)).statusCode).toBe(400);
+    expect((await admin.request('GET', '/admin/audit-events')).body).toContain('user.email_verified');
+
+    await register('forgot@example.com', generatePassword());
+    const reset = newSessionToken();
+    expect(await t.db.issueToken('forgot@example.com', 'reset', hashSessionToken(key, reset))).toBe(
+      true,
+    );
+    const next = generatePassword();
+    const forgot = t.client();
+    const consumed = await forgot.request('POST', '/auth/consume-link', {
+      purpose: 'reset',
+      token: reset,
+      password: next,
+    });
+    expect(consumed.statusCode).toBe(200);
+    expect(
+      (await forgot.login({ username: 'forgot@example.com', password: next })).statusCode,
+    ).toBe(200);
+  });
+
   it('rejects addresses the stored username rule refuses with a 400', async () => {
     const client = t.client();
     for (const email of ['x@a-.com', 'x@sub-.example.com']) {

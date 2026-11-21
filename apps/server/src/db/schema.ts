@@ -29,7 +29,6 @@ export interface AppUserTable {
   disabled_at: NullableTimestamp;
   email_verified_at: NullableTimestamp;
   email_verification_pending: ColumnType<boolean, boolean | undefined, boolean>;
-  owned_data_count: ColumnType<string, never, never>;
   sessions_valid_after: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;
