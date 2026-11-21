@@ -99,7 +99,8 @@ export const authRoutes =
       email: z
         .email()
         .max(254)
-        .transform((value) => value.trim().toLowerCase()),
+        .transform((value) => value.trim().toLowerCase())
+        .refine((value) => normalizeUsername(value).ok, { error: 'Enter a valid email address.' }),
     });
     const throttle = (address: string, name: string) => {
       const delay = context.registrationThrottle.attempt(address, name.slice(0, 254));

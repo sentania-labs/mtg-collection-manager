@@ -26,6 +26,17 @@ describe('registration and administrator boundaries', () => {
     );
   });
 
+  it('rejects addresses the stored username rule refuses with a 400', async () => {
+    const client = t.client();
+    for (const email of ['x@a-.com', 'x@sub-.example.com']) {
+      const res = await client.request('POST', '/auth/register', {
+        email,
+        password: generatePassword(),
+      });
+      expect(res.statusCode).toBe(400);
+    }
+  });
+
   it('does not require email verification without tested SMTP and can close registration', async () => {
     const admin = await t.adminClient();
     expect(
