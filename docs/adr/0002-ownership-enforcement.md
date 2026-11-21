@@ -114,7 +114,8 @@ worker updates its rows as the owning role (ADR 0003).
 it for two things that happen before any actor exists: creating the first
 administrator at startup, and the `auth_login_lookup` function that finds a
 password hash for a username at sign-in. Both are deliberate, narrow, and
-listed here. ADR 0006 adds narrowly scoped functions for registration and email action tokens.
+listed here. ADR 0006 adds narrowly scoped functions for registration, email action tokens and
+the administrator-only `account_owns_data` probe.
 
 ## Sessions without a privileged lookup
 
