@@ -23,7 +23,7 @@ import {
 } from '../../inventory/imports.js';
 import { AppError, notFound } from '../../platform/errors.js';
 import type { ApiContext } from '../app.js';
-import { requireAuth, signedIn } from '../auth.js';
+import { ownedDataOnly, requireAuth } from '../auth.js';
 import { errors, idParams } from '../schemas.js';
 import { printingSchema } from './catalog.routes.js';
 import {
@@ -195,7 +195,7 @@ export const importRoutes =
   (context: ApiContext): FastifyPluginAsyncZod =>
   // eslint-disable-next-line @typescript-eslint/require-await
   async (app) => {
-    app.addHook('onRequest', signedIn);
+    app.addHook('onRequest', ownedDataOnly);
 
     app.get(
       '',

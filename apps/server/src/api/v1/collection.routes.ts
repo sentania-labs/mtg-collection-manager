@@ -15,7 +15,7 @@ import { createCopy, deleteCopy, getCopy, listCopies, updateCopy } from '../../i
 import { addCards, getLot, listLedger, updateLot } from '../../inventory/lots.js';
 import { invalid, notFound } from '../../platform/errors.js';
 import type { ApiContext } from '../app.js';
-import { requireAuth, signedIn } from '../auth.js';
+import { ownedDataOnly, requireAuth } from '../auth.js';
 import { errors, idParams } from '../schemas.js';
 import {
   catalogId,
@@ -90,7 +90,7 @@ export const collectionRoutes =
   (context: ApiContext): FastifyPluginAsyncZod =>
   // eslint-disable-next-line @typescript-eslint/require-await
   async (app) => {
-    app.addHook('onRequest', signedIn);
+    app.addHook('onRequest', ownedDataOnly);
 
     app.get(
       '',

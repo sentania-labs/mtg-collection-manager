@@ -146,6 +146,32 @@ describe('administration', () => {
     });
   });
 
+  describe('an administrator account', () => {
+    // Spec: an administrator has no collection. The same route reached by a
+    // percent-encoded spelling (%64 is "d", %6C is "l", %69 is "i", %63 is
+    // "c") is still that route, so it is refused the same way and nothing is
+    // created. A guard that matched the raw URL text would answer 200/201.
+    it.each([
+      ['GET', '/decks', undefined],
+      ['GET', '/%64ecks', undefined],
+      ['POST', '/%64ecks', { name: 'Sneaky' }],
+      ['GET', '/%6Cocations', undefined],
+      ['POST', '/%6Cocations', { name: 'Sneaky box', kind: 'box' }],
+      ['GET', '/%69mports', undefined],
+      ['GET', '/%63ollection', undefined],
+      ['GET', '/%63ollection/sets', undefined],
+    ] as const)('is refused %s %s', async (method, path, body) => {
+      const response = await admin.request(method, path, body);
+      expect(response.statusCode).toBe(403);
+    });
+
+    it('is refused where an ordinary account is let in by the same spelling', async () => {
+      const user = await t.createUser('encoded-user');
+      expect((await user.client.request('GET', '/%64ecks')).statusCode).toBe(200);
+      expect((await user.client.request('GET', '/%6Cocations')).statusCode).toBe(200);
+    });
+  });
+
   describe('roles', () => {
     it('can be changed, and the change takes effect on the next request', async () => {
       const user = await t.createUser('promote-me');

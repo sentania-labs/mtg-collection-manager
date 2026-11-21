@@ -29,7 +29,7 @@ import {
   saveRevision,
 } from '../../decks/revisions.js';
 import type { ApiContext } from '../app.js';
-import { requireAuth, signedIn } from '../auth.js';
+import { ownedDataOnly, requireAuth } from '../auth.js';
 import { errors, idParams } from '../schemas.js';
 import {
   cardParams,
@@ -81,7 +81,7 @@ export const deckRoutes =
   (context: ApiContext): FastifyPluginAsyncZod =>
   // eslint-disable-next-line @typescript-eslint/require-await
   async (app) => {
-    app.addHook('onRequest', signedIn);
+    app.addHook('onRequest', ownedDataOnly);
     const { db } = context;
 
     app.get(

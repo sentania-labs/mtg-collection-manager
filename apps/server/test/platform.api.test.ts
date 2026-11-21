@@ -113,6 +113,7 @@ describe('API surface', () => {
       '/api/v1/admin/users/{id}',
       '/api/v1/admin/users/{id}/password',
       '/api/v1/admin/users/{id}/resend-verification',
+      '/api/v1/admin/users/{id}/verify',
       '/api/v1/auth/consume-link',
       '/api/v1/auth/login',
       '/api/v1/auth/logout',

@@ -61,14 +61,6 @@ export const authPlugin = fp<{ db: RuntimeDb; sessionKey: Buffer }>((app, option
     if (!resolved) return;
 
     request.auth = { actor, sessionId: resolved.sessionId, user: resolved.user };
-    if (
-      resolved.user.role === 'admin' &&
-      /^\/api\/v1\/(collection|decks|imports|locations)(?:\/|\?|$)/.test(request.raw.url ?? '')
-    ) {
-      throw forbidden(
-        'Administrator accounts cannot use collection, deck or import features. Sign in with a separate user account.',
-      );
-    }
     // Fastify writes the completion line through reply.log.
     request.log = reply.log = request.log.child({ userId: resolved.user.id });
   });
@@ -86,6 +78,24 @@ export function requireAuth(request: FastifyRequest): AuthContext {
 /** An onRequest hook for routes that need a signed-in account. */
 export function signedIn(request: FastifyRequest): Promise<void> {
   return request.auth ? Promise.resolve() : Promise.reject(unauthenticated());
+}
+
+/**
+ * An onRequest hook for the routes that read and write an account's own
+ * collection, decks, locations and imports. Administrators have none of
+ * those, so they are refused. Attached inside each of those route groups,
+ * it runs on the resolved route, whatever form the request URL took.
+ */
+export function ownedDataOnly(request: FastifyRequest): Promise<void> {
+  if (!request.auth) return Promise.reject(unauthenticated());
+  if (request.auth.user.role === 'admin') {
+    return Promise.reject(
+      forbidden(
+        'Administrator accounts cannot use collection, deck or import features. Sign in with a separate user account.',
+      ),
+    );
+  }
+  return Promise.resolve();
 }
 
 /** An onRequest hook for routes only administrators may call. */
