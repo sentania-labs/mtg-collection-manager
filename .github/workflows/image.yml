@@ -1,0 +1,188 @@
+name: Image
+
+# Publishes ghcr.io/sentania-labs/arcana for a version tag: build, run the
+# Compose smoke test against the build, and only then push. Nothing reaches
+# the registry before the smoke test passes, and a published version is never
+# replaced.
+#
+# A tag push publishes that tag. Run by hand, it publishes a tag that already
+# exists (v0.1.0 was tagged before this workflow did); the source built is the
+# tag's, whatever branch the run is started from. Prerelease tags are not
+# published.
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing vMAJOR.MINOR.PATCH tag to publish
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+env:
+  IMAGE: ghcr.io/sentania-labs/arcana
+  PACKAGE: arcana
+  MANIFEST_TYPES: application/vnd.oci.image.index.v1+json, application/vnd.oci.image.manifest.v1+json, application/vnd.docker.distribution.manifest.list.v2+json, application/vnd.docker.distribution.manifest.v2+json
+  VERSION: ${{ inputs.tag || github.ref_name }}
+
+jobs:
+  publish:
+    name: Build, smoke, publish
+    # Building and the Compose smoke test need a Docker daemon, which the lab
+    # pool does not have, so this job is GitHub-hosted.
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Per tag, so one stuck run can never block another version.
+    concurrency:
+      group: image-${{ inputs.tag || github.ref_name }}
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - name: Refuse anything but a version tag
+        run: |
+          echo "$VERSION" | grep --extended-regexp --quiet '^v[0-9]+\.[0-9]+\.[0-9]+$' ||
+            { echo "::error::'$VERSION' is not vMAJOR.MINOR.PATCH"; exit 1; }
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: refs/tags/${{ env.VERSION }}
+          # The check that the tag is on main needs main's history.
+          fetch-depth: 0
+
+      - name: Refuse a tag that is not on main
+        run: |
+          git fetch --no-tags origin main
+          git merge-base --is-ancestor HEAD origin/main ||
+            { echo "::error::tag $VERSION is not on main"; exit 1; }
+
+      - name: Sign in to the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Is this version already published?
+        id: existing
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # Only a clear "not there" counts as absent. Any other answer stops
+          # the run, so a registry hiccup can never lead to pushing over a
+          # version that exists.
+          package="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+            --header "Authorization: Bearer $GITHUB_TOKEN" \
+            "https://api.github.com/orgs/$GITHUB_REPOSITORY_OWNER/packages/container/$PACKAGE")"
+          if [ "$package" = 404 ]; then
+            echo "the $PACKAGE package does not exist yet"
+            published=false
+          else
+            # Every manifest type is accepted: asked without them, the
+            # registry answers 404 for a manifest it holds in another format.
+            manifest="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --header "Authorization: Bearer $(printf %s "$GITHUB_TOKEN" | base64 --wrap 0)" \
+              --header "Accept: $MANIFEST_TYPES" \
+              "https://ghcr.io/v2/$GITHUB_REPOSITORY_OWNER/$PACKAGE/manifests/$VERSION")"
+            case "$manifest" in
+              200) published=true ;;
+              404) published=false ;;
+              *)
+                echo "::error::could not tell whether $IMAGE:$VERSION exists (package HTTP $package, manifest HTTP $manifest)"
+                exit 1
+                ;;
+            esac
+          fi
+          echo "published=$published" >> "$GITHUB_OUTPUT"
+          if [ "$published" = true ]; then
+            echo "::notice::$IMAGE:$VERSION is already published; left as it is"
+          fi
+
+      - name: Build the image
+        if: steps.existing.outputs.published == 'false'
+        run: |
+          docker build --pull \
+            --label "org.opencontainers.image.source=https://github.com/$GITHUB_REPOSITORY" \
+            --label "org.opencontainers.image.revision=$(git rev-parse HEAD)" \
+            --label "org.opencontainers.image.version=$VERSION" \
+            --label "org.opencontainers.image.created=$(git show --no-patch --format=%cI HEAD)" \
+            --tag "$IMAGE:$VERSION" .
+
+      - name: Compose smoke test
+        if: steps.existing.outputs.published == 'false'
+        # The script builds its own image from the same source with the same
+        # daemon. Its layers are the ones built above; the two images differ
+        # only in the labels added there.
+        run: scripts/smoke-compose.sh
+
+      - name: Publish
+        if: steps.existing.outputs.published == 'false'
+        run: docker push "$IMAGE:$VERSION"
+
+      - name: Report the digest
+        run: |
+          digest="$(docker buildx imagetools inspect "$IMAGE:$VERSION" --format '{{json .Manifest.Digest}}' | tr --delete '"')"
+          echo "$IMAGE:$VERSION@$digest"
+          echo "\`$IMAGE:$VERSION@$digest\`" >> "$GITHUB_STEP_SUMMARY"
+
+  latest:
+    name: Point latest at the highest published version
+    needs: publish
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    # One at a time across every tag. A waiting run can be replaced by a newer
+    # one, which is why every run settles `latest` for all versions and not
+    # only for its own.
+    concurrency:
+      group: image-latest
+      cancel-in-progress: false
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: main
+          fetch-depth: 0
+
+      - name: Sign in to the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+
+      - name: Retag in the registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          # `latest` follows the highest published version, not the most
+          # recent push. Tags are read now, not when the run started. Only
+          # tags on main count, since those are the only ones published.
+          git fetch --tags --force origin
+          for tag in $(git tag --list | grep --extended-regexp '^v[0-9]+\.[0-9]+\.[0-9]+$' | sort --version-sort --reverse); do
+            git merge-base --is-ancestor "$tag" origin/main || continue
+            manifest="$(curl --silent --show-error --output /dev/null --write-out '%{http_code}' \
+              --header "Authorization: Bearer $(printf %s "$GITHUB_TOKEN" | base64 --wrap 0)" \
+              --header "Accept: $MANIFEST_TYPES" \
+              "https://ghcr.io/v2/$GITHUB_REPOSITORY_OWNER/$PACKAGE/manifests/$tag")"
+            case "$manifest" in
+              200)
+                # A copy of the published manifest inside the registry: the
+                # same digest, and safe to repeat.
+                docker buildx imagetools create --tag "$IMAGE:latest" "$IMAGE:$tag"
+                echo "latest is $tag"
+                exit 0
+                ;;
+              # Tagged but not published (its run failed, or is still going).
+              404) echo "$tag is not published; looking at the next one down" ;;
+              *)
+                echo "::error::could not tell whether $IMAGE:$tag exists (HTTP $manifest)"
+                exit 1
+                ;;
+            esac
+          done
+          echo "::error::no published version found on main"
+          exit 1

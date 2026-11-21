@@ -7,8 +7,11 @@ worker, which keeps card data in step with Scryfall and saves a revision of
 a deck whose unsaved changes have been left alone. Both the Compose file and
 the chart start both.
 
-Images are not published yet; that comes with the first release. Until then
-the Compose file builds the image from this repository.
+Each `vMAJOR.MINOR.PATCH` tag is published as
+`ghcr.io/sentania-labs/arcana:<tag>`, after the Compose smoke test has passed
+against that build. The package is private, like this repository, so pulling
+it needs a credential with `read:packages`. `docker compose up -d --build`,
+as below, builds the image from this repository instead.
 
 ## What you must supply
 

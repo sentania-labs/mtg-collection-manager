@@ -197,8 +197,10 @@ long a deck is left alone before its unsaved changes become a revision.
   supported shape and checked against the Kubernetes schemas, and since M2 it
   has run on a throwaway kind cluster. Ingress, and storage and pod security
   on the real cluster, are unproven until the first deployment.
-- **No published image.** The image is built locally and in CI. Publishing
-  comes with the first release.
+- **The User-Agent says 0.0.0.** Version tags are published to
+  `ghcr.io/sentania-labs/arcana` (`.github/workflows/image.yml`), but
+  `apps/server/package.json` still says `0.0.0`, and that is the version the
+  server names itself with to Scryfall (`Arcana/0.0.0`).
 - **Single server process.** Sign-in throttling and the log level and proxy
   settings are held per process, so the chart runs one replica.
 
