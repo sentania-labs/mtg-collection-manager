@@ -253,7 +253,7 @@ grep --quiet '"msg":"an administrator already exists' "${workdir}/app.log"
 api GET "/decks/${deck_id}/revisions" | grep --quiet '"revisionCount":3,'
 
 step "the same image runs the migration commands, and will not revert without --yes"
-compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2,3,4,5,6,7,8\]'
+compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2,3,4,5,6,7,8,9\]'
 if compose run --rm --no-TTY app migrate down --to 0 >"${workdir}/down.log" 2>&1; then
   echo "migrate down ran without --yes" >&2
   exit 1
@@ -314,7 +314,7 @@ GRANT pg_read_all_data TO arcana_backup;
 SQL
 compose run --rm --no-TTY \
   --env "DATABASE_URL=postgres://own_arcana:${owner_password}@db:5432/own_arcana" \
-  app migrate up | grep --quiet '"applied":\[1,2,3,4,5,6,7,8\]'
+  app migrate up | grep --quiet '"applied":\[1,2,3,4,5,6,7,8,9\]'
 compose exec --no-TTY db psql --quiet --set ON_ERROR_STOP=1 --username arcana --dbname own_arcana <<'SQL'
 INSERT INTO app_user (username, role, password_hash) VALUES ('backup-check', 'user', 'not-a-hash');
 INSERT INTO session (owner_id, token_hash, expires_at)

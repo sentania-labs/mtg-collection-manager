@@ -3,31 +3,23 @@ import { api, type User } from '../api/client';
 
 interface SignInViewProps {
   onSuccess: (user: User) => void;
+  actionLink: { purpose: 'verify' | 'reset'; token: string } | null;
+  initialRegister: boolean;
+  onCloseLink: () => void;
+  onActionComplete: () => Promise<void>;
 }
 type Mode = 'login' | 'register' | 'forgot' | 'resend' | 'verify' | 'reset';
-export const SignInView: React.FC<SignInViewProps> = ({ onSuccess }) => {
-  const [mode, setMode] = useState<Mode>('login');
-  const [token, setToken] = useState('');
-  useEffect(() => {
-    const readLink = () => {
-      const hash = window.location.hash;
-      const purpose = hash.startsWith('#verify=')
-        ? 'verify'
-        : hash.startsWith('#reset=')
-          ? 'reset'
-          : null;
-      if (purpose) {
-        setToken(hash.slice(hash.indexOf('=') + 1));
-        setMode(purpose);
-        window.history.replaceState(null, '', window.location.pathname + window.location.search);
-      }
-    };
-    readLink();
-    window.addEventListener('hashchange', readLink);
-    return () => {
-      window.removeEventListener('hashchange', readLink);
-    };
-  }, []);
+export const SignInView: React.FC<SignInViewProps> = ({
+  onSuccess,
+  actionLink,
+  initialRegister,
+  onCloseLink,
+  onActionComplete,
+}) => {
+  const [mode, setMode] = useState<Mode>(
+    actionLink?.purpose ?? (initialRegister ? 'register' : 'login'),
+  );
+  const token = actionLink?.token ?? '';
   const [username, setUsername] = useState('');
   const [password, setPassword] = useState('');
   const [loading, setLoading] = useState(false);
@@ -54,9 +46,11 @@ export const SignInView: React.FC<SignInViewProps> = ({ onSuccess }) => {
         const result = await api.login({ username, password });
         onSuccess(result.user);
       } else if (mode === 'register') {
-        await api.register(username, password);
+        const result = await api.register(username, password);
         setNotice(
-          'If registration is available, you can sign in or follow the verification email if required.',
+          result.verificationRequired
+            ? 'Check your email for a link to confirm your address.'
+            : 'Your account is ready, sign in.',
         );
         setMode('login');
       } else if (mode === 'forgot' || mode === 'resend') {
@@ -70,11 +64,18 @@ export const SignInView: React.FC<SignInViewProps> = ({ onSuccess }) => {
             ? 'Email verified. You can sign in now.'
             : 'Password changed. You can sign in now.',
         );
+        await onActionComplete();
         setMode('login');
         setPassword('');
       }
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Unable to reach the server.');
+      setError(
+        mode === 'login' && err instanceof Error && 'statusCode' in err && err.statusCode === 401
+          ? 'Incorrect details, or your email address is not confirmed yet. Check your email or resend the confirmation.'
+          : err instanceof Error
+            ? err.message
+            : 'Unable to reach the server.',
+      );
     } finally {
       setLoading(false);
     }
@@ -98,9 +99,9 @@ export const SignInView: React.FC<SignInViewProps> = ({ onSuccess }) => {
   return (
     <div className="auth-box">
       <h1>{title[mode]}</h1>
-      {mode === 'register' && (
+      {mode === 'register' && registration?.enabled && (
         <p>
-          {registration?.verificationRequired
+          {registration.verificationRequired
             ? 'We will email you a verification link.'
             : 'Email verification is not required.'}
         </p>
@@ -108,6 +109,18 @@ export const SignInView: React.FC<SignInViewProps> = ({ onSuccess }) => {
       {error && (
         <div className="note e" role="alert">
           {error}
+          {mode === 'login' && registration?.mailConfigured && (
+            <button
+              type="button"
+              className="lnk"
+              onClick={() => {
+                setError('');
+                setMode('resend');
+              }}
+            >
+              Resend confirmation
+            </button>
+          )}
         </div>
       )}
       {notice && (
@@ -115,53 +128,67 @@ export const SignInView: React.FC<SignInViewProps> = ({ onSuccess }) => {
           {notice}
         </div>
       )}
-      <form onSubmit={(e) => void submit(e)}>
-        {!['verify', 'reset'].includes(mode) && (
-          <div className="form-grp">
-            <label htmlFor="auth-username">
-              {mode === 'login' ? 'Username or email' : 'Email address'}
-            </label>
-            <input
-              id="auth-username"
-              type={mode === 'login' ? 'text' : 'email'}
-              required
-              autoComplete="username"
-              autoCapitalize="none"
-              value={username}
-              onChange={(e) => {
-                setUsername(e.target.value);
-              }}
-            />
+      {mode === 'register' && registration && !registration.enabled ? (
+        <p>Registration is closed. Ask the administrator for an account.</p>
+      ) : (
+        <form onSubmit={(e) => void submit(e)}>
+          {!['verify', 'reset'].includes(mode) && (
+            <div className="form-grp">
+              <label htmlFor="auth-username">
+                {mode === 'login' ? 'Username or email' : 'Email address'}
+              </label>
+              <input
+                id="auth-username"
+                type={mode === 'login' ? 'text' : 'email'}
+                required
+                autoComplete="username"
+                autoCapitalize="none"
+                value={username}
+                onChange={(e) => {
+                  setUsername(e.target.value);
+                }}
+              />
+            </div>
+          )}
+          {['login', 'register', 'reset'].includes(mode) && (
+            <div className="form-grp">
+              <label htmlFor="auth-password">
+                {mode === 'reset' ? 'New password' : 'Password'}
+              </label>
+              <input
+                id="auth-password"
+                type="password"
+                required
+                autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
+                aria-describedby="password-help"
+                value={password}
+                onChange={(e) => {
+                  setPassword(e.target.value);
+                }}
+              />
+              <p id="password-help">Passwords use at least 12 characters.</p>
+            </div>
+          )}
+          <div className="form-acts">
+            <button type="submit" className="btn pri" disabled={loading}>
+              {loading ? 'Please wait…' : button[mode]}
+            </button>
           </div>
-        )}
-        {['login', 'register', 'reset'].includes(mode) && (
-          <div className="form-grp">
-            <label htmlFor="auth-password">{mode === 'reset' ? 'New password' : 'Password'}</label>
-            <input
-              id="auth-password"
-              type="password"
-              required
-              autoComplete={mode === 'login' ? 'current-password' : 'new-password'}
-              value={password}
-              onChange={(e) => {
-                setPassword(e.target.value);
-              }}
-            />
-          </div>
-        )}
-        <div className="form-acts">
-          <button type="submit" className="btn pri" disabled={loading}>
-            {loading ? 'Please wait…' : button[mode]}
-          </button>
-        </div>
-      </form>
+        </form>
+      )}
       <div className="auth-links">
+        {actionLink && mode === 'login' && (
+          <button type="button" className="lnk" onClick={onCloseLink}>
+            Continue
+          </button>
+        )}
         {mode !== 'login' && (
           <button
             className="lnk"
             onClick={() => {
               setError('');
-              setMode('login');
+              if (actionLink || initialRegister) onCloseLink();
+              else setMode('login');
             }}
           >
             Back to sign in
@@ -169,10 +196,12 @@ export const SignInView: React.FC<SignInViewProps> = ({ onSuccess }) => {
         )}
         {mode === 'login' && (
           <>
-            {registration?.enabled && (
+            {registration && (
               <button
                 className="lnk"
                 onClick={() => {
+                  setError('');
+                  setNotice('');
                   setMode('register');
                 }}
               >

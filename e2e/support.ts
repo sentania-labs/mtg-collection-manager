@@ -177,7 +177,11 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
         status: 401,
         contentType: 'application/json',
         body: JSON.stringify({
-          error: { code: 'invalid_credentials', message: 'Incorrect username or password.' },
+          error: {
+            code: 'invalid_credentials',
+            message:
+              'Incorrect details, or your email address is not confirmed yet. Check your email or resend the confirmation.',
+          },
         }),
       });
     }

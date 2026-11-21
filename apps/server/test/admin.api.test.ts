@@ -189,6 +189,24 @@ describe('administration', () => {
     });
   });
 
+  it('filters and pages the audit log by actor and action', async () => {
+    const person = await t.createUser('audit-person');
+    await person.client.request('POST', '/auth/logout');
+    const filtered = await admin.request(
+      'GET',
+      `/admin/audit-events?actorId=${person.id}&action=auth.logout&limit=1`,
+    );
+    expect(filtered.statusCode).toBe(200);
+    const events = filtered.json<AuditBody>().events;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ actorId: person.id, action: 'auth.logout' });
+    const older = await admin.request(
+      'GET',
+      `/admin/audit-events?actorId=${person.id}&action=auth.logout&limit=1&before=${events[0]?.id ?? ''}`,
+    );
+    expect(older.json<AuditBody>().events).toHaveLength(0);
+  });
+
   describe('settings', () => {
     it('list every setting with its value, default and description', async () => {
       const body = (await admin.request('GET', '/admin/settings')).json<SettingsBody>();

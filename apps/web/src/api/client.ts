@@ -334,6 +334,7 @@ export interface AuditEvent {
   actorId: string;
   targetType: string | null;
   targetId: string | null;
+  detail: unknown;
 }
 export const api = {
   registration: () =>
@@ -341,7 +342,10 @@ export const api = {
       '/api/v1/auth/registration',
     ),
   register: (email: string, password: string) =>
-    request('/api/v1/auth/register', { method: 'POST', body: JSON.stringify({ email, password }) }),
+    request<{ ok: boolean; verificationRequired: boolean }>('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
   requestLink: (email: string, purpose: 'verify' | 'reset') =>
     request('/api/v1/auth/request-link', {
       method: 'POST',
@@ -365,6 +369,8 @@ export const api = {
       method: 'POST',
       body: JSON.stringify({ password }),
     }),
+  sendUserReset: (id: string) =>
+    request(`/api/v1/admin/users/${id}/send-password-reset`, { method: 'POST' }),
   markUserVerified: (id: string) => request(`/api/v1/admin/users/${id}/verify`, { method: 'POST' }),
   resendVerification: (id: string) =>
     request(`/api/v1/admin/users/${id}/resend-verification`, { method: 'POST' }),
@@ -373,7 +379,19 @@ export const api = {
     request('/api/v1/admin/smtp', { method: 'PUT', body: JSON.stringify(smtp) }),
   testSmtp: (to: string) =>
     request('/api/v1/admin/smtp/test', { method: 'POST', body: JSON.stringify({ to }) }),
-  getAudit: () => request<{ events: AuditEvent[] }>('/api/v1/admin/audit-events?limit=200'),
+  getAudit: (
+    params: {
+      before?: string | undefined;
+      actorId?: string | undefined;
+      action?: string | undefined;
+    } = {},
+  ) => {
+    const query = new URLSearchParams({ limit: '21' });
+    if (params.before) query.set('before', params.before);
+    if (params.actorId) query.set('actorId', params.actorId);
+    if (params.action) query.set('action', params.action);
+    return request<{ events: AuditEvent[] }>(`/api/v1/admin/audit-events?${query.toString()}`);
+  },
   async getMe(): Promise<{ user: User } | null> {
     try {
       return await request<{ user: User }>('/api/v1/me');

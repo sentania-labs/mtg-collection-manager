@@ -88,7 +88,8 @@ describe('authentication', () => {
       expect(response.statusCode).toBe(401);
       expect(response.json<ErrorBody>().error).toEqual({
         code: 'invalid_credentials',
-        message: 'Incorrect username or password.',
+        message:
+          'Incorrect details, or your email address is not confirmed yet. Check your email or resend the confirmation.',
       });
       expect(response.cookies).toEqual([]);
     });

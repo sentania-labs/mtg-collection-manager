@@ -15,7 +15,11 @@ import { errorResponse, newPasswordSchema, userSchema } from '../schemas.js';
 
 /** One message for every failure, so the response never says which part was wrong. */
 const badCredentials = () =>
-  new AppError(401, 'invalid_credentials', 'Incorrect username or password.');
+  new AppError(
+    401,
+    'invalid_credentials',
+    'Incorrect details, or your email address is not confirmed yet. Check your email or resend the confirmation.',
+  );
 
 export const authRoutes =
   (context: ApiContext): FastifyPluginAsyncZod =>
@@ -113,7 +117,7 @@ export const authRoutes =
           tags: ['auth'],
           body: emailBody.extend({ password: newPasswordSchema }),
           response: {
-            200: z.object({ ok: z.boolean() }),
+            200: z.object({ ok: z.boolean(), verificationRequired: z.boolean() }),
             400: errorResponse,
             403: errorResponse,
             429: errorResponse,
@@ -154,7 +158,7 @@ export const authRoutes =
             ).catch(() => undefined);
           }
         }
-        return { ok: true };
+        return { ok: true, verificationRequired: verify };
       },
     );
 

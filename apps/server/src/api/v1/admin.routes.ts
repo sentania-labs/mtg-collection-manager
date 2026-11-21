@@ -176,7 +176,10 @@ export const adminRoutes =
             action: 'user.updated',
             targetType: 'user',
             targetId: updated.id,
-            detail: { role: updated.role, disabled: updated.disabled },
+            detail: {
+              ...(role !== undefined ? { role: updated.role } : {}),
+              ...(disabled !== undefined ? { disabled: updated.disabled } : {}),
+            },
           });
           return updated;
         });
@@ -206,6 +209,65 @@ export const adminRoutes =
             targetId: request.params.id,
           });
         });
+        return reply.code(204).send(null);
+      },
+    );
+
+    app.post(
+      '/users/:id/send-password-reset',
+      {
+        schema: {
+          tags: ['admin'],
+          params: idParams,
+          response: {
+            204: z.null(),
+            400: errors[400],
+            404: errors[404],
+            429: errors[429],
+            ...adminErrors,
+          },
+        },
+      },
+      async (request, reply) => {
+        const user = await context.db.withActor(requireAuth(request).actor, (scope) =>
+          getUser(scope, request.params.id),
+        );
+        if (!user) throw notFound('User');
+        const mail = await readMail(context.db);
+        if (!mail) throw invalid('Configure SMTP first.');
+        if (user.disabled || !z.email().safeParse(user.username).success)
+          throw invalid('This account needs an enabled email address.');
+        const delay = context.registrationThrottle.attempt(request.ip, user.username);
+        if (delay > 0) throw tooManyAttempts(delay);
+        const token = newSessionToken();
+        if (
+          await context.db.issueToken(
+            user.username,
+            'reset',
+            hashSessionToken(context.sessionKey, token),
+          )
+        ) {
+          const url = new URL('/', mail.baseUrl);
+          url.hash = `reset=${token}`;
+          try {
+            await sendMail(
+              mail,
+              context.sessionKey,
+              user.username,
+              'Reset your Arcana password',
+              `Open this link: ${url.toString()}`,
+            );
+          } catch {
+            throw invalid('The reset message could not be sent.');
+          }
+          await context.db.withActor(requireAuth(request).actor, (scope) =>
+            recordAudit(scope, {
+              action: 'user.password_reset_link_sent',
+              targetType: 'user',
+              targetId: user.id,
+            }),
+          );
+        }
         return reply.code(204).send(null);
       },
     );
@@ -422,6 +484,7 @@ export const adminRoutes =
             action: 'setting.updated',
             targetType: 'setting',
             targetId: key,
+            detail: { value: request.body.value },
           });
           return readSettings(scope.trx, context.startupSettings);
         });
@@ -438,6 +501,8 @@ export const adminRoutes =
           summary: 'Audit trail, newest first',
           querystring: z.object({
             limit: z.coerce.number().int().min(1).max(200).default(50),
+            actorId: z.uuid().optional(),
+            action: z.string().min(1).max(100).optional(),
             before: z
               .string()
               .regex(/^\d{1,18}$/)

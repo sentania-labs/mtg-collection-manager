@@ -15,3 +15,5 @@ Existing administrators retain their data during migration. If an administrator 
 ## Consequences
 
 `APP_SECRET` must remain stable or SMTP credentials must be re-entered. Mail delivery requires an external SMTP service; the development profile provides a local catcher. Reset and verification depend on the configured public URL and functioning SMTP. The private token table has no direct application role grants; narrowly scoped database functions handle registration and token operations. Existing ownership policies remain in place.
+
+Password changes invalidate outstanding reset links in the same transaction. The token consumer locks the account before consuming a token, so concurrent password changes and resets cannot leave a stale link usable. Verification and reset links open even if the browser already has a session.

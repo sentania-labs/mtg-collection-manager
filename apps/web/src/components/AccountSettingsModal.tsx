@@ -119,7 +119,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
             }}
           >
             <div className="form-grp">
-              <label htmlFor="set-curr-pass">Current password</label>
+              <label htmlFor="set-curr-pass">Current password (at least 12 characters)</label>
               <input
                 id="set-curr-pass"
                 type="password"
@@ -131,7 +131,7 @@ export const AccountSettingsModal: React.FC<AccountSettingsModalProps> = ({
               />
             </div>
             <div className="form-grp">
-              <label htmlFor="set-new-pass">New password</label>
+              <label htmlFor="set-new-pass">New password (at least 12 characters)</label>
               <input
                 id="set-new-pass"
                 type="password"

@@ -152,6 +152,64 @@ describe('registration and administrator boundaries', () => {
     expect((await t.client().login({ username: email, password: next })).statusCode).toBe(200);
   });
 
+  it('revokes every reset link on own, administrator, and emailed password changes', async () => {
+    const key = deriveKey(t.config.appSecret, 'session-token');
+    const user = await t.createUser('revocation@example.com');
+    const admin = await t.adminClient();
+    const issue = async () => {
+      const tokens = [newSessionToken(), newSessionToken()];
+      await t.database.asOwner(async (client) => {
+        for (const token of tokens)
+          await client.query(
+            "INSERT INTO auth_action_token(token_hash,user_id,purpose,expires_at) VALUES ($1,$2,'reset',now() + interval '1 hour')",
+            [hashSessionToken(key, token), user.id],
+          );
+      });
+      return tokens;
+    };
+    const consume = async (token: string) =>
+      (
+        await t.client().request('POST', '/auth/consume-link', {
+          purpose: 'reset',
+          token,
+          password: generatePassword(),
+        })
+      ).statusCode;
+    const own = await issue();
+    const next = generatePassword();
+    expect(
+      (
+        await user.client.request('POST', '/me/password', {
+          currentPassword: user.credentials.password,
+          newPassword: next,
+        })
+      ).statusCode,
+    ).toBe(204);
+    for (const token of own) expect(await consume(token)).toBe(400);
+    const administrative = await issue();
+    expect(
+      (
+        await admin.request('POST', `/admin/users/${user.id}/password`, {
+          password: generatePassword(),
+        })
+      ).statusCode,
+    ).toBe(204);
+    for (const token of administrative) expect(await consume(token)).toBe(400);
+    const emailed = await issue();
+    expect(await consume(emailed[0] ?? '')).toBe(200);
+    expect(await consume(emailed[1] ?? '')).toBe(400);
+  });
+
+  it('reports the minimum password length on registration', async () => {
+    const result = await t
+      .client()
+      .request('POST', '/auth/register', { email: 'short@example.com', password: 'short' });
+    expect(result.statusCode).toBe(400);
+    expect(result.json<{ error: { message: string } }>().error.message).toMatch(
+      /at least 12 characters/i,
+    );
+  });
+
   it('keeps SMTP passwords encrypted and out of admin responses', async () => {
     const admin = await t.adminClient();
     const secret = generatePassword();

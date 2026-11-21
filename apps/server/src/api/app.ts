@@ -113,10 +113,15 @@ export async function buildApp(options: AppOptions): Promise<FastifyInstance> {
       });
     }
     if (hasZodFastifySchemaValidationErrors(error)) {
+      const passwordIssue = error.validation.find(
+        (issue) =>
+          /\/(?:password|newPassword)$/.test(issue.instancePath) &&
+          issue.message?.includes('Password must be'),
+      );
       return reply.code(400).send({
         error: {
           code: 'validation_failed',
-          message: 'The request is not valid.',
+          message: passwordIssue?.message ?? 'The request is not valid.',
           details: error.validation.map((issue) => ({
             path: issue.instancePath,
             message: issue.message,

@@ -13,6 +13,10 @@ export const App: React.FC = () => {
   const [user, setUser] = useState<User | null>(null);
   const [authChecking, setAuthChecking] = useState(true);
   const [route, setRoute] = useState<string>('collection');
+  const [actionLink, setActionLink] = useState<{
+    purpose: 'verify' | 'reset';
+    token: string;
+  } | null>(null);
   const [catalogStatus, setCatalogStatus] = useState<CatalogStatus | null>(null);
   const [settingsOpen, setSettingsOpen] = useState(false);
 
@@ -36,10 +40,23 @@ export const App: React.FC = () => {
   // Sync hash routing
   useEffect(() => {
     const handleHash = () => {
-      const raw = window.location.hash.replace(/^#\/?/, '');
+      const hash = window.location.hash;
+      const purpose = hash.startsWith('#verify=')
+        ? 'verify'
+        : hash.startsWith('#reset=')
+          ? 'reset'
+          : null;
+      if (purpose) {
+        setActionLink({ purpose, token: hash.slice(hash.indexOf('=') + 1) });
+        window.history.replaceState(null, '', window.location.pathname + window.location.search);
+        return;
+      }
+      const raw = hash.replace(/^#\/?/, '');
       const [base] = raw.split('?');
       const segment = base?.split('/')[0] ?? '';
-      if (segment === 'login') {
+      if (segment === 'register' || segment === 'signup') {
+        setRoute('register');
+      } else if (segment === 'login') {
         setRoute('login');
       } else if (segment === 'collection') {
         setRoute('collection');
@@ -80,7 +97,8 @@ export const App: React.FC = () => {
         } else {
           if (
             !window.location.hash.startsWith('#verify=') &&
-            !window.location.hash.startsWith('#reset=')
+            !window.location.hash.startsWith('#reset=') &&
+            !['#/register', '#/signup'].includes(window.location.hash)
           )
             navigate('login');
         }
@@ -88,7 +106,8 @@ export const App: React.FC = () => {
         // Fallback to login
         if (
           !window.location.hash.startsWith('#verify=') &&
-          !window.location.hash.startsWith('#reset=')
+          !window.location.hash.startsWith('#reset=') &&
+          !['#/register', '#/signup'].includes(window.location.hash)
         )
           navigate('login');
       } finally {
@@ -141,10 +160,34 @@ export const App: React.FC = () => {
       />
 
       <main id="main" tabIndex={-1}>
-        {route === 'login' || !user ? (
+        {actionLink || route === 'login' || route === 'register' || !user ? (
           <SignInView
+            key={
+              actionLink
+                ? `${actionLink.purpose}:${actionLink.token}`
+                : route === 'register'
+                  ? 'register'
+                  : 'login'
+            }
+            actionLink={actionLink}
+            initialRegister={route === 'register'}
+            onCloseLink={() => {
+              setActionLink(null);
+              navigate(user?.role === 'admin' ? 'admin' : user ? 'collection' : 'login');
+            }}
+            onActionComplete={async () => {
+              if (user) {
+                try {
+                  const result = await api.getMe();
+                  setUser(result?.user ?? null);
+                } catch {
+                  setUser(null);
+                }
+              }
+            }}
             onSuccess={(authedUser) => {
               setUser(authedUser);
+              setActionLink(null);
               navigate(authedUser.role === 'admin' ? 'admin' : 'cards');
               // Reload catalog status once signed in
               api
