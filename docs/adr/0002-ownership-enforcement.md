@@ -4,7 +4,7 @@ Status: accepted, 2026-11-10
 
 ## Context
 
-Every account has its own collection, inventory, decks and history. Nothing is
+Every user account has its own collection, inventory, decks and history. Administrator accounts are admin-only (ADR 0006). Nothing is
 shared. The requirement is to enforce that "at the authorization and
 data-access layers, not simply through UI filtering".
 
@@ -114,7 +114,8 @@ worker updates its rows as the owning role (ADR 0003).
 it for two things that happen before any actor exists: creating the first
 administrator at startup, and the `auth_login_lookup` function that finds a
 password hash for a username at sign-in. Both are deliberate, narrow, and
-listed here so they stay the only ones.
+listed here. ADR 0006 adds narrowly scoped functions for registration, email action tokens and
+the administrator-only `account_owns_data` probe.
 
 ## Sessions without a privileged lookup
 

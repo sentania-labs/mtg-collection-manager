@@ -80,6 +80,24 @@ export function signedIn(request: FastifyRequest): Promise<void> {
   return request.auth ? Promise.resolve() : Promise.reject(unauthenticated());
 }
 
+/**
+ * An onRequest hook for the routes that read and write an account's own
+ * collection, decks, locations and imports. Administrators have none of
+ * those, so they are refused. Attached inside each of those route groups,
+ * it runs on the resolved route, whatever form the request URL took.
+ */
+export function ownedDataOnly(request: FastifyRequest): Promise<void> {
+  if (!request.auth) return Promise.reject(unauthenticated());
+  if (request.auth.user.role === 'admin') {
+    return Promise.reject(
+      forbidden(
+        'Administrator accounts cannot use collection, deck or import features. Sign in with a separate user account.',
+      ),
+    );
+  }
+  return Promise.resolve();
+}
+
 /** An onRequest hook for routes only administrators may call. */
 export function adminOnly(request: FastifyRequest): Promise<void> {
   if (!request.auth) return Promise.reject(unauthenticated());

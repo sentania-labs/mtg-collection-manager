@@ -42,7 +42,9 @@ export const newUsernameSchema = z
 /** A new password, checked by the domain rule. */
 export const newPasswordSchema = z
   .string()
-  .min(PASSWORD_MIN_LENGTH)
+  .min(PASSWORD_MIN_LENGTH, {
+    error: `Password must be at least ${PASSWORD_MIN_LENGTH} characters.`,
+  })
   .max(PASSWORD_MAX_LENGTH * 4)
   .refine((value) => checkPassword(value).ok, {
     error: `Password must be ${PASSWORD_MIN_LENGTH} to ${PASSWORD_MAX_LENGTH} characters.`,
@@ -53,6 +55,7 @@ export const userSchema = z.object({
   username: z.string(),
   role: roleSchema,
   disabled: z.boolean(),
+  emailVerified: z.boolean(),
   createdAt: z.date(),
   updatedAt: z.date(),
 });

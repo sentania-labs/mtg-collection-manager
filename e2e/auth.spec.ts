@@ -28,7 +28,9 @@ test.describe('Sign-in & Web Shell', () => {
     await page.getByLabel('Password').fill('wrongpassword');
     await page.getByRole('button', { name: /sign in/i }).click();
 
-    await expect(page.getByRole('alert')).toContainText('Incorrect username or password.');
+    await expect(page.getByRole('alert')).toContainText(
+      'Incorrect details, or your email address is not confirmed yet. Check your email or resend the confirmation.',
+    );
   });
 
   test('successful sign-in updates top bar, navigates to cards, and supports row density toggle', async ({
@@ -82,4 +84,35 @@ test.describe('Sign-in & Web Shell', () => {
     await page.getByRole('button', { name: /sign out/i }).click();
     await expect(page.getByRole('heading', { name: /sign in to arcana/i })).toBeVisible();
   });
+});
+
+test.describe('Email links with an existing session', () => {
+  for (const purpose of ['verify', 'reset'] as const) {
+    test(`${purpose} link opens and submits while already signed in`, async ({ page }) => {
+      await setupMockApi(page, true);
+      let received: Record<string, unknown> | undefined;
+      await page.route('**/api/v1/auth/consume-link', async (route) => {
+        received = JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>;
+        await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
+      });
+      await page.goto('/#/cards');
+      await expect(page.getByRole('heading', { name: /card catalog/i })).toBeVisible();
+      await page.goto(`/#${purpose}=${'a'.repeat(43)}`);
+      await expect(
+        page.getByRole('heading', {
+          name: purpose === 'verify' ? 'Verify email' : 'Choose a new password',
+        }),
+      ).toBeVisible();
+      if (purpose === 'reset')
+        await page.getByLabel('New password').fill('new-password-long-enough');
+      await page
+        .getByRole('button', { name: purpose === 'verify' ? 'Verify email' : 'Change password' })
+        .click();
+      await expect(page.getByRole('status')).toContainText(
+        purpose === 'verify' ? 'Email verified' : 'Password changed',
+      );
+      expect(received).toMatchObject({ purpose, token: 'a'.repeat(43) });
+      expect(new URL(page.url()).hash).not.toContain('a'.repeat(43));
+    });
+  }
 });

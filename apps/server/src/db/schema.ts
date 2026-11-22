@@ -27,6 +27,8 @@ export interface AppUserTable {
   role: UserRole;
   password_hash: string;
   disabled_at: NullableTimestamp;
+  email_verified_at: NullableTimestamp;
+  email_verification_pending: ColumnType<boolean, boolean | undefined, boolean>;
   sessions_valid_after: Timestamp;
   created_at: Timestamp;
   updated_at: Timestamp;

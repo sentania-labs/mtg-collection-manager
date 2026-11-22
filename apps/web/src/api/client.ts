@@ -3,6 +3,7 @@ export interface User {
   username: string;
   role: 'admin' | 'user';
   disabled: boolean;
+  emailVerified: boolean;
 }
 
 export interface CatalogStatus {
@@ -315,7 +316,82 @@ async function request<T>(path: string, options: RequestInit = {}): Promise<T> {
   return rawJson as T;
 }
 
+export interface SmtpSettings {
+  host: string;
+  port: number;
+  security: 'tls' | 'starttls' | 'none';
+  username: string;
+  password?: string | undefined;
+  from: string;
+  baseUrl: string;
+  tested?: boolean;
+  passwordSet?: boolean;
+}
+export interface AuditEvent {
+  id: string;
+  occurredAt: string;
+  action: string;
+  actorId: string;
+  targetType: string | null;
+  targetId: string | null;
+  detail: unknown;
+}
 export const api = {
+  registration: () =>
+    request<{ enabled: boolean; verificationRequired: boolean; mailConfigured: boolean }>(
+      '/api/v1/auth/registration',
+    ),
+  register: (email: string, password: string) =>
+    request<{ ok: boolean; verificationRequired: boolean }>('/api/v1/auth/register', {
+      method: 'POST',
+      body: JSON.stringify({ email, password }),
+    }),
+  requestLink: (email: string, purpose: 'verify' | 'reset') =>
+    request('/api/v1/auth/request-link', {
+      method: 'POST',
+      body: JSON.stringify({ email, purpose }),
+    }),
+  consumeLink: (token: string, purpose: 'verify' | 'reset', password?: string) =>
+    request('/api/v1/auth/consume-link', {
+      method: 'POST',
+      body: JSON.stringify({ token, purpose, password }),
+    }),
+  listUsers: () => request<{ users: User[] }>('/api/v1/admin/users'),
+  createUser: (username: string, password: string, role: 'admin' | 'user') =>
+    request('/api/v1/admin/users', {
+      method: 'POST',
+      body: JSON.stringify({ username, password, role }),
+    }),
+  updateUser: (id: string, body: { role?: 'admin' | 'user'; disabled?: boolean }) =>
+    request(`/api/v1/admin/users/${id}`, { method: 'PATCH', body: JSON.stringify(body) }),
+  resetUserPassword: (id: string, password: string) =>
+    request(`/api/v1/admin/users/${id}/password`, {
+      method: 'POST',
+      body: JSON.stringify({ password }),
+    }),
+  sendUserReset: (id: string) =>
+    request(`/api/v1/admin/users/${id}/send-password-reset`, { method: 'POST' }),
+  markUserVerified: (id: string) => request(`/api/v1/admin/users/${id}/verify`, { method: 'POST' }),
+  resendVerification: (id: string) =>
+    request(`/api/v1/admin/users/${id}/resend-verification`, { method: 'POST' }),
+  getSmtp: () => request<{ smtp: SmtpSettings | null }>('/api/v1/admin/smtp'),
+  saveSmtp: (smtp: SmtpSettings) =>
+    request('/api/v1/admin/smtp', { method: 'PUT', body: JSON.stringify(smtp) }),
+  testSmtp: (to: string) =>
+    request('/api/v1/admin/smtp/test', { method: 'POST', body: JSON.stringify({ to }) }),
+  getAudit: (
+    params: {
+      before?: string | undefined;
+      actorId?: string | undefined;
+      action?: string | undefined;
+    } = {},
+  ) => {
+    const query = new URLSearchParams({ limit: '21' });
+    if (params.before) query.set('before', params.before);
+    if (params.actorId) query.set('actorId', params.actorId);
+    if (params.action) query.set('action', params.action);
+    return request<{ events: AuditEvent[] }>(`/api/v1/admin/audit-events?${query.toString()}`);
+  },
   async getMe(): Promise<{ user: User } | null> {
     try {
       return await request<{ user: User }>('/api/v1/me');

@@ -12,7 +12,7 @@ describe('normalizeUsername', () => {
     expect(normalizeUsername('  Scott.B ')).toEqual({ ok: true, value: 'scott.b' });
   });
 
-  it.each(['ab', 'a'.repeat(33), ''])('rejects a username of the wrong length: %j', (name) => {
+  it.each(['ab', 'a'.repeat(255), ''])('rejects a username of the wrong length: %j', (name) => {
     expect(normalizeUsername(name).ok).toBe(false);
   });
 
@@ -23,9 +23,12 @@ describe('normalizeUsername', () => {
     },
   );
 
-  it.each(['abc', 'a.b-c_d', '9lives', 'a'.repeat(32)])('accepts %j', (name) => {
-    expect(normalizeUsername(name)).toEqual({ ok: true, value: name });
-  });
+  it.each(['abc', 'a.b-c_d', '9lives', 'a'.repeat(254), 'name+cards@example.com'])(
+    'accepts %j',
+    (name) => {
+      expect(normalizeUsername(name)).toEqual({ ok: true, value: name });
+    },
+  );
 });
 
 describe('checkPassword', () => {

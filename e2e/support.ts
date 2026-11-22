@@ -3,8 +3,9 @@ import type { Page } from '@playwright/test';
 export const SAMPLE_USER = {
   id: '018f1a23-4567-789a-bcde-f0123456789a',
   username: 'sentania',
-  role: 'admin',
+  role: 'user',
   disabled: false,
+  emailVerified: false,
 };
 
 export const SAMPLE_CATALOG_STATUS = {
@@ -176,7 +177,11 @@ export async function setupMockApi(page: Page, authed = true): Promise<void> {
         status: 401,
         contentType: 'application/json',
         body: JSON.stringify({
-          error: { code: 'invalid_credentials', message: 'Incorrect username or password.' },
+          error: {
+            code: 'invalid_credentials',
+            message:
+              'Incorrect details, or your email address is not confirmed yet. Check your email or resend the confirmation.',
+          },
         }),
       });
     }

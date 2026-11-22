@@ -23,10 +23,12 @@ export type TableClass =
   /** Installation data with its own, deliberately different, policies. */
   | 'installation'
   /** Bookkeeping the application role can only read. */
-  | 'read-only';
+  | 'read-only'
+  | 'private';
 
 export const TABLES: Record<string, TableClass> = {
   session: 'owner-scoped',
+  auth_action_token: 'private',
   app_user: 'installation',
   app_setting: 'installation',
   audit_event: 'installation',
@@ -222,6 +224,8 @@ export async function checkTableProtection(owner: pg.Client): Promise<void> {
         ),
         `${table.name} has exactly its pinned policies`,
       ).toEqual(expected?.policies);
+    } else if (tableClass === 'private') {
+      expect(privileges, `${table.name} has no direct application grants`).toEqual([]);
     } else {
       expect(privileges, `${table.name} is read-only to arcana_app`).toEqual(['SELECT']);
     }

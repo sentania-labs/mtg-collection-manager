@@ -20,6 +20,7 @@ base="http://${listen}"
 workdir="$(mktemp -d)"
 env_file="${workdir}/env"
 cookies="${workdir}/cookies"
+admin_cookies="${workdir}/admin-cookies"
 
 # Hex from the kernel, so the script needs nothing beyond coreutils.
 random_hex() {
@@ -27,6 +28,8 @@ random_hex() {
 }
 
 admin_username="smoke-admin"
+user_username="smoke-user"
+user_password="$(random_hex 16)"
 admin_password="$(random_hex 16)"
 umask 077
 cat >"${env_file}" <<ENV
@@ -146,8 +149,18 @@ curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/catalog/
   grep --quiet '"printings":188'
 expect_status 401 "${base}/api/v1/catalog/cards?q=force"
 
+step "administrators cannot use collection endpoints; create a separate collection user"
+expect_status 403 --cookie "${cookies}" "${base}/api/v1/collection"
+cp "${cookies}" "${admin_cookies}"
+curl --silent --show-error --fail --cookie "${admin_cookies}" --header 'content-type: application/json' \
+  --data "{\"username\":\"${user_username}\",\"password\":\"${user_password}\",\"role\":\"user\"}" \
+  "${base}/api/v1/admin/users" >/dev/null
+curl --silent --show-error --fail --cookie-jar "${cookies}" --header 'content-type: application/json' \
+  --data "{\"username\":\"${user_username}\",\"password\":\"${user_password}\"}" \
+  "${base}/api/v1/auth/login" >/dev/null
+
 step "a collection export previews, commits, undoes and re-imports without duplicates"
-# Requests as the signed-in administrator: method, path, and a JSON body if there is one.
+# Requests as the signed-in user: method, path, and a JSON body if there is one.
 api() {
   local method="$1" path="$2"
   shift 2
@@ -233,21 +246,21 @@ compose restart app
 compose up --detach --wait --wait-timeout 120
 curl --silent --show-error --fail "${base}/readyz" | grep --quiet '"status":"ready"'
 curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/me" |
-  grep --quiet "\"username\":\"${admin_username}\""
+  grep --quiet "\"username\":\"${user_username}\""
 compose logs --no-color --no-log-prefix app >"${workdir}/app.log"
 grep --quiet '"msg":"an administrator already exists' "${workdir}/app.log"
 # The deck and its history are where they were.
 api GET "/decks/${deck_id}/revisions" | grep --quiet '"revisionCount":3,'
 
 step "the same image runs the migration commands, and will not revert without --yes"
-compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2,3,4,5\]'
+compose run --rm --no-TTY app migrate status | grep --quiet '"applied":\[1,2,3,4,5,6,7,8,9\]'
 if compose run --rm --no-TTY app migrate down --to 0 >"${workdir}/down.log" 2>&1; then
   echo "migrate down ran without --yes" >&2
   exit 1
 fi
 grep --quiet 'repeat the command with --yes' "${workdir}/down.log"
 curl --silent --show-error --fail --cookie "${cookies}" "${base}/api/v1/me" |
-  grep --quiet "\"username\":\"${admin_username}\""
+  grep --quiet "\"username\":\"${user_username}\""
 
 # What each table holds, read as the bundled server's superuser.
 row_counts() {
@@ -272,7 +285,7 @@ restore_as() {
 }
 
 step "backup and restore, bundled database: the documented pg_dump is complete"
-curl --silent --show-error --fail --cookie "${cookies}" --request PUT \
+curl --silent --show-error --fail --cookie "${admin_cookies}" --request PUT \
   --header 'content-type: application/json' --data '{"value":24}' \
   "${base}/api/v1/admin/settings/session.lifetime_hours"
 compose exec --no-TTY db pg_dump --username arcana arcana >"${workdir}/bundled.sql"
@@ -301,9 +314,9 @@ GRANT pg_read_all_data TO arcana_backup;
 SQL
 compose run --rm --no-TTY \
   --env "DATABASE_URL=postgres://own_arcana:${owner_password}@db:5432/own_arcana" \
-  app migrate up | grep --quiet '"applied":\[1,2,3,4,5\]'
+  app migrate up | grep --quiet '"applied":\[1,2,3,4,5,6,7,8,9\]'
 compose exec --no-TTY db psql --quiet --set ON_ERROR_STOP=1 --username arcana --dbname own_arcana <<'SQL'
-INSERT INTO app_user (username, role, password_hash) VALUES ('backup-check', 'admin', 'not-a-hash');
+INSERT INTO app_user (username, role, password_hash) VALUES ('backup-check', 'user', 'not-a-hash');
 INSERT INTO session (owner_id, token_hash, expires_at)
   SELECT id, '\x00', now() + interval '1 hour' FROM app_user;
 INSERT INTO app_setting (key, value, updated_by)

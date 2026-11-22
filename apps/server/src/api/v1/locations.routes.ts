@@ -7,7 +7,7 @@ import {
   updateLocation,
 } from '../../inventory/locations.js';
 import type { ApiContext } from '../app.js';
-import { requireAuth, signedIn } from '../auth.js';
+import { ownedDataOnly, requireAuth } from '../auth.js';
 import { errors, idParams } from '../schemas.js';
 import { locationKindSchema, locationName, locationSchema } from './inventory.schemas.js';
 
@@ -23,7 +23,7 @@ export const locationRoutes =
   (context: ApiContext): FastifyPluginAsyncZod =>
   // eslint-disable-next-line @typescript-eslint/require-await
   async (app) => {
-    app.addHook('onRequest', signedIn);
+    app.addHook('onRequest', ownedDataOnly);
 
     app.get(
       '',

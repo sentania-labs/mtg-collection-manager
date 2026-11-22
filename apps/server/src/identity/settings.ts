@@ -13,6 +13,16 @@ import { invalid, notFound } from '../platform/errors.js';
  * cannot start without it.
  */
 export const SETTINGS = {
+  'registration.enabled': {
+    description: 'Allow new accounts to register.',
+    schema: z.boolean(),
+    default: true,
+  },
+  'registration.require_verification': {
+    description: 'Require email verification for newly registered accounts.',
+    schema: z.boolean(),
+    default: false,
+  },
   'session.lifetime_hours': {
     description: 'How long a sign-in lasts before the user has to sign in again.',
     schema: z.number().int().min(1).max(8760),

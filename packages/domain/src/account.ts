@@ -7,12 +7,14 @@ export const USER_ROLES = ['admin', 'user'] as const;
 export type UserRole = (typeof USER_ROLES)[number];
 
 export const USERNAME_MIN_LENGTH = 3;
-export const USERNAME_MAX_LENGTH = 32;
+export const USERNAME_MAX_LENGTH = 254;
 export const PASSWORD_MIN_LENGTH = 12;
 export const PASSWORD_MAX_LENGTH = 256;
 
 /** The stored form of a username. The database check constraint mirrors this pattern. */
-const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]{2,31}$/;
+const USERNAME_PATTERN = /^[a-z0-9][a-z0-9._-]*$/;
+const EMAIL_PATTERN =
+  /^[a-z0-9.!#$%&'*+/=?^_`{|}~-]+@[a-z0-9](?:[a-z0-9-]*[a-z0-9])?(?:\.[a-z0-9](?:[a-z0-9-]*[a-z0-9])?)+$/;
 
 export type RuleResult<T> = { ok: true; value: T } | { ok: false; reason: string };
 
@@ -28,11 +30,11 @@ export function normalizeUsername(input: string): RuleResult<string> {
       reason: `Username must be ${USERNAME_MIN_LENGTH} to ${USERNAME_MAX_LENGTH} characters.`,
     };
   }
-  if (!USERNAME_PATTERN.test(value)) {
+  if (!USERNAME_PATTERN.test(value) && !EMAIL_PATTERN.test(value)) {
     return {
       ok: false,
       reason:
-        'Username may contain letters, digits, dot, underscore and hyphen, and must start with a letter or digit.',
+        'Enter an email address or a username starting with a letter or digit and containing only letters, digits, dot, underscore and hyphen.',
     };
   }
   return { ok: true, value };
@@ -62,7 +64,7 @@ export interface AccountStanding {
 
 /**
  * An installation must always keep one administrator who can sign in, because
- * there is no self sign-up and no other way to create accounts. Returns a
+ * administration is required to manage the installation. Returns a
  * reason when changing `current` to `next` would leave none.
  *
  * `otherActiveAdmins` counts enabled administrators other than this account.

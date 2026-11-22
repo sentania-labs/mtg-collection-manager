@@ -38,7 +38,12 @@ export async function recordAudit(scope: ActorScope, entry: AuditEntry): Promise
 /** Newest first. The database returns rows only to administrators. */
 export async function listAuditEvents(
   scope: ActorScope,
-  page: { limit: number; before?: string | undefined },
+  page: {
+    limit: number;
+    before?: string | undefined;
+    actorId?: string | undefined;
+    action?: string | undefined;
+  },
 ): Promise<AuditEvent[]> {
   let query = scope.trx
     .selectFrom('audit_event')
@@ -46,6 +51,8 @@ export async function listAuditEvents(
     .orderBy('id', 'desc')
     .limit(page.limit);
   if (page.before !== undefined) query = query.where('id', '<', page.before);
+  if (page.actorId !== undefined) query = query.where('actor_id', '=', page.actorId);
+  if (page.action !== undefined) query = query.where('action', '=', page.action);
   const rows = await query.execute();
   return rows.map((row) => ({
     id: row.id,

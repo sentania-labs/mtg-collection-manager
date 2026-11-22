@@ -146,6 +146,32 @@ describe('administration', () => {
     });
   });
 
+  describe('an administrator account', () => {
+    // Spec: an administrator has no collection. The same route reached by a
+    // percent-encoded spelling (%64 is "d", %6C is "l", %69 is "i", %63 is
+    // "c") is still that route, so it is refused the same way and nothing is
+    // created. A guard that matched the raw URL text would answer 200/201.
+    it.each([
+      ['GET', '/decks', undefined],
+      ['GET', '/%64ecks', undefined],
+      ['POST', '/%64ecks', { name: 'Sneaky' }],
+      ['GET', '/%6Cocations', undefined],
+      ['POST', '/%6Cocations', { name: 'Sneaky box', kind: 'box' }],
+      ['GET', '/%69mports', undefined],
+      ['GET', '/%63ollection', undefined],
+      ['GET', '/%63ollection/sets', undefined],
+    ] as const)('is refused %s %s', async (method, path, body) => {
+      const response = await admin.request(method, path, body);
+      expect(response.statusCode).toBe(403);
+    });
+
+    it('is refused where an ordinary account is let in by the same spelling', async () => {
+      const user = await t.createUser('encoded-user');
+      expect((await user.client.request('GET', '/%64ecks')).statusCode).toBe(200);
+      expect((await user.client.request('GET', '/%6Cocations')).statusCode).toBe(200);
+    });
+  });
+
   describe('roles', () => {
     it('can be changed, and the change takes effect on the next request', async () => {
       const user = await t.createUser('promote-me');
@@ -163,6 +189,24 @@ describe('administration', () => {
     });
   });
 
+  it('filters and pages the audit log by actor and action', async () => {
+    const person = await t.createUser('audit-person');
+    await person.client.request('POST', '/auth/logout');
+    const filtered = await admin.request(
+      'GET',
+      `/admin/audit-events?actorId=${person.id}&action=auth.logout&limit=1`,
+    );
+    expect(filtered.statusCode).toBe(200);
+    const events = filtered.json<AuditBody>().events;
+    expect(events).toHaveLength(1);
+    expect(events[0]).toMatchObject({ actorId: person.id, action: 'auth.logout' });
+    const older = await admin.request(
+      'GET',
+      `/admin/audit-events?actorId=${person.id}&action=auth.logout&limit=1&before=${events[0]?.id ?? ''}`,
+    );
+    expect(older.json<AuditBody>().events).toHaveLength(0);
+  });
+
   describe('settings', () => {
     it('list every setting with its value, default and description', async () => {
       const body = (await admin.request('GET', '/admin/settings')).json<SettingsBody>();
@@ -173,6 +217,8 @@ describe('administration', () => {
         'decks.auto_revision_idle_minutes',
         'log.level',
         'network.trusted_proxy_hops',
+        'registration.enabled',
+        'registration.require_verification',
         'session.lifetime_hours',
       ]);
       for (const setting of body.settings) {

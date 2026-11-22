@@ -1,6 +1,6 @@
 # Implementation status
 
-Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
+Updated 2026-11-21. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 
 ## Where things stand
 
@@ -26,12 +26,14 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
   actor-scoped transaction helper that repository code cannot bypass. A test
   harness checks every table's protection from the catalog and proves two
   accounts cannot read or write each other's rows. See ADR 0002.
-- **Accounts and sessions.** Local accounts created by an administrator. No
-  self sign-up, no email. Argon2id password hashes, server-side sessions,
+- **Accounts and sessions.** Open registration with an email address as the
+  login name (an administrator can close it, or require email verification
+  once SMTP is set up), or accounts created by an administrator; see ADR 0006.
+  Argon2id password hashes, server-side sessions,
   sign-in throttling by failed attempts per client address and username, and
   per client address. An account can sign out and change its own password.
 - **Administration endpoints.** Create, list, disable, enable, promote and
-  reset accounts; read and change settings; read the audit trail. The last
+  reset accounts; mark an email verified; configure SMTP; read and change settings; read the audit trail. The last
   active administrator cannot be removed.
 - **First start.** The first administrator is created from `ADMIN_USERNAME`
   and `ADMIN_PASSWORD`, once.
@@ -64,7 +66,7 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Upstream changes.** A printing Scryfall withdraws is marked, not deleted,
   and Scryfall's merge and delete notices are recorded against it.
 - **Administration endpoints.** Sync now, sync history, the schedule, the
-  image cache limit, clearing the image cache. No admin screens yet.
+  image cache limit, clearing the image cache. No screen for these yet.
 - **Commands.** `arcana catalog sync` and `arcana catalog load --file` run a
   sync without the worker, the second from a file on disk.
 
@@ -171,7 +173,8 @@ Updated 2026-11-11. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 - **Browser tests.** Playwright specs in `e2e/` run at desktop and phone
   sizes with accessibility checks, against the Vite dev server with the API
   stubbed (`pnpm run test:e2e`). They are not part of CI yet.
-- **Not yet built.** The deck, history and admin screens.
+- **Admin screens.** Users, settings and audit, in the web interface.
+- **Not yet built.** The deck and history screens.
 
 ## Configuration
 
@@ -181,15 +184,14 @@ Six environment variables, and no others: `DATABASE_URL`, `APP_SECRET`,
 mounted.
 
 Everything else is a setting an administrator changes at runtime. Today there
-are seven: session lifetime, log level, whether a reverse proxy is in front
+are nine: whether registration is open, whether it requires email
+verification, session lifetime, log level, whether a reverse proxy is in front
 (as a number of hops), which `TRUSTED_PROXY_HOPS` sets the starting value of,
 the card data sync schedule and its hour, the image cache size limit, and how
 long a deck is left alone before its unsaved changes become a revision.
 
 ## Known gaps in M1
 
-- **Admin screens not built.** Administration is endpoints only. The API is
-  usable with `curl` or the OpenAPI document.
 - **No way back in if every administrator password is lost.** Recovery today
   is a manual database update. A command for it is worth adding before the
   first release.
@@ -206,7 +208,7 @@ long a deck is left alone before its unsaved changes become a revision.
 
 ## Known gaps in M2
 
-- **Admin screens not built.** Card data administration is endpoints only, like the rest.
+- **Card data administration has no screen.** It is endpoints only; the user, settings and audit screens do not cover it.
 - **The download step has not run against Scryfall.** The real file was
   fetched once by hand and loaded with `arcana catalog load`. A live
   `arcana catalog sync` then read Scryfall's migrations (2,809 of them) and
@@ -284,7 +286,7 @@ Carried from the plan, each with the default work proceeds on:
 |---|---|---|
 | D1 | When a revision is taken automatically | On save; after 30 minutes idle with changes; before a restore or replace. **Built this way in M4**; the 30 minutes is a setting |
 | D2 | Import lines with no identifiable printing | Must be chosen or skipped. **Built this way in M3** |
-| D3 | Who gets an account, and how | Administrator creates accounts; local passwords; no email. **Built this way in M1** |
+| D3 | Who gets an account, and how | Administrator creates accounts; local passwords; no email. **Built this way in M1; superseded by open registration with optional email verification, ADR 0006** |
 | D4 | Show prices | Scryfall daily estimate with its date; no history. **Stored and returned this way in M2** |
 | D5 | First import formats | ManaBox CSV, Moxfield CSV, plain text. **Built in M3**, without a file from the owner |
 | D5a | Screen for marking an individual copy in the first release | No; data model, endpoints and tests only. **Built this way in M3** |

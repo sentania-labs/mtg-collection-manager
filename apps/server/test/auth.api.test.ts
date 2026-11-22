@@ -88,7 +88,8 @@ describe('authentication', () => {
       expect(response.statusCode).toBe(401);
       expect(response.json<ErrorBody>().error).toEqual({
         code: 'invalid_credentials',
-        message: 'Incorrect username or password.',
+        message:
+          'Incorrect details, or your email address is not confirmed yet. Check your email or resend the confirmation.',
       });
       expect(response.cookies).toEqual([]);
     });
@@ -99,8 +100,8 @@ describe('authentication', () => {
       expect(response.json<ErrorBody>().error.code).toBe('validation_failed');
     });
 
-    it('has no sign-up route', async () => {
-      for (const path of ['/auth/register', '/auth/signup', '/users']) {
+    it('has no alternate sign-up route', async () => {
+      for (const path of ['/auth/signup', '/users']) {
         const response = await t.client().request('POST', path, {
           username: 'intruder',
           password: generatePassword(),
