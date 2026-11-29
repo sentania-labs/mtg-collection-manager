@@ -20,6 +20,15 @@ test.describe('Sign-in & Web Shell', () => {
     expect(results.violations).toEqual([]);
   });
 
+  test('a #/cards link lands on sign-in when signed out and on the collection when signed in', async ({
+    page,
+  }) => {
+    await setupMockApi(page, false);
+    await page.goto('/#/cards');
+    await expect(page.getByRole('heading', { name: /sign in to arcana/i })).toBeVisible();
+    await expect(page.getByRole('navigation', { name: 'Primary' })).not.toContainText('Cards');
+  });
+
   test('rejects incorrect credentials with an error note', async ({ page }) => {
     await setupMockApi(page, false);
     await page.goto('/#/login');
@@ -33,7 +42,7 @@ test.describe('Sign-in & Web Shell', () => {
     );
   });
 
-  test('successful sign-in updates top bar, navigates to cards, and supports row density toggle', async ({
+  test('successful sign-in updates top bar, lands on the collection, and supports row density toggle', async ({
     page,
   }) => {
     await setupMockApi(page, false);
@@ -44,8 +53,9 @@ test.describe('Sign-in & Web Shell', () => {
     await page.getByLabel('Password').fill('secret123');
     await page.getByRole('button', { name: /sign in/i }).click();
 
-    // Navigates to card catalog
-    await expect(page.getByRole('heading', { name: /card catalog/i })).toBeVisible();
+    // Lands on the collection; the Cards page is hidden from the menu
+    await expect(page).toHaveURL(/#\/collection$/);
+    await expect(page.getByRole('navigation', { name: 'Primary' })).not.toContainText('Cards');
     await expect(page.getByRole('button', { name: /sign out/i })).toBeVisible();
     if ((page.viewportSize()?.width ?? 0) > 700) {
       await expect(page.getByTitle(/signed in as sentania/i)).toContainText('sentania');
@@ -95,8 +105,8 @@ test.describe('Email links with an existing session', () => {
         received = JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>;
         await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
       });
-      await page.goto('/#/cards');
-      await expect(page.getByRole('heading', { name: /card catalog/i })).toBeVisible();
+      await page.goto('/#/collection');
+      await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
       await page.goto(`/#${purpose}=${'a'.repeat(43)}`);
       await expect(
         page.getByRole('heading', {
@@ -115,4 +125,15 @@ test.describe('Email links with an existing session', () => {
       expect(new URL(page.url()).hash).not.toContain('a'.repeat(43));
     });
   }
+});
+
+test('a #/cards link lands on the collection when signed in', async ({ page }) => {
+  await setupMockApi(page, true);
+  await page.goto('/#/cards');
+  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+  await expect(page.getByRole('navigation', { name: 'Primary' })).not.toContainText('Cards');
+  await expect(page.getByRole('link', { name: 'Collection' })).toHaveAttribute(
+    'aria-current',
+    'page',
+  );
 });
