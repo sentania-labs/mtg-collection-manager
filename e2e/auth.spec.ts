@@ -20,9 +20,7 @@ test.describe('Sign-in & Web Shell', () => {
     expect(results.violations).toEqual([]);
   });
 
-  test('a signed-out visitor following a #/cards link lands on sign-in', async ({
-    page,
-  }) => {
+  test('a signed-out visitor following a #/cards link lands on sign-in', async ({ page }) => {
     await setupMockApi(page, false);
     await page.goto('/#/cards');
     await expect(page.getByRole('heading', { name: /sign in to arcana/i })).toBeVisible();
