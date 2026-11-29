@@ -20,13 +20,12 @@ test.describe('Sign-in & Web Shell', () => {
     expect(results.violations).toEqual([]);
   });
 
-  test('a #/cards link lands on sign-in when signed out and on the collection when signed in', async ({
+  test('a signed-out visitor following a #/cards link lands on sign-in', async ({
     page,
   }) => {
     await setupMockApi(page, false);
     await page.goto('/#/cards');
     await expect(page.getByRole('heading', { name: /sign in to arcana/i })).toBeVisible();
-    await expect(page.getByRole('navigation', { name: 'Primary' })).not.toContainText('Cards');
   });
 
   test('rejects incorrect credentials with an error note', async ({ page }) => {
@@ -105,8 +104,8 @@ test.describe('Email links with an existing session', () => {
         received = JSON.parse(route.request().postData() ?? '{}') as Record<string, unknown>;
         await route.fulfill({ status: 200, contentType: 'application/json', body: '{"ok":true}' });
       });
-      await page.goto('/#/collection');
-      await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+      await page.goto('/#/cards');
+      await expect(page.getByRole('heading', { name: /card catalog/i })).toBeVisible();
       await page.goto(`/#${purpose}=${'a'.repeat(43)}`);
       await expect(
         page.getByRole('heading', {
@@ -127,13 +126,11 @@ test.describe('Email links with an existing session', () => {
   }
 });
 
-test('a #/cards link lands on the collection when signed in', async ({ page }) => {
+test('a #/cards link opens the card catalog when signed in, though the menu does not list it', async ({
+  page,
+}) => {
   await setupMockApi(page, true);
   await page.goto('/#/cards');
-  await expect(page.getByRole('navigation', { name: 'Primary' })).toBeVisible();
+  await expect(page.getByRole('heading', { name: /card catalog/i })).toBeVisible();
   await expect(page.getByRole('navigation', { name: 'Primary' })).not.toContainText('Cards');
-  await expect(page.getByRole('link', { name: 'Collection' })).toHaveAttribute(
-    'aria-current',
-    'page',
-  );
 });

@@ -3,6 +3,7 @@ import { api, type CatalogStatus, type User } from './api/client';
 import { AccountSettingsModal } from './components/AccountSettingsModal';
 import { Footer } from './components/Footer';
 import { TopBar } from './components/TopBar';
+import { CardSearchView } from './views/CardSearchView';
 import { CollectionView } from './views/CollectionView';
 import { ImportView } from './views/ImportView';
 import { AdminView } from './views/AdminView';
@@ -61,6 +62,8 @@ export const App: React.FC = () => {
         setRoute('collection');
       } else if (segment === 'import') {
         setRoute('import');
+      } else if (segment === 'cards') {
+        setRoute('cards');
       } else {
         setRoute('collection');
       }
@@ -197,10 +200,12 @@ export const App: React.FC = () => {
           />
         ) : user.role === 'admin' ? (
           <AdminView />
+        ) : route === 'collection' ? (
+          <CollectionView />
         ) : route === 'import' ? (
           <ImportView />
         ) : (
-          <CollectionView />
+          <CardSearchView />
         )}
       </main>
 

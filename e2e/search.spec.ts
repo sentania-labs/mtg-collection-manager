@@ -2,9 +2,7 @@ import { test, expect } from '@playwright/test';
 import AxeBuilder from '@axe-core/playwright';
 import { SAMPLE_CARDS, setupMockApi } from './support.js';
 
-// The Cards page is hidden from the menu and its route (#/cards) is unreachable for now,
-// so these specs are skipped. Re-enable them when the page returns.
-test.describe.skip('Card Search & Catalog', () => {
+test.describe('Card Search & Catalog', () => {
   test('card catalog renders dense table and passes accessibility checks', async ({ page }) => {
     await setupMockApi(page, true);
     await page.goto('/#/cards');
