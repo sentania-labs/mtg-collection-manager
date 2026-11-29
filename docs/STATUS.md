@@ -11,7 +11,7 @@ Updated 2026-11-21. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
 | M2 Card catalog | Done |
 | M3 Inventory and import | Done |
 | M4 Decks and history | Built, in review |
-| M5 Interface | Started. Web shell, sign-in, card search, collection and import screens are built; see below |
+| M5 Interface | Started. Web shell, sign-in, collection and import screens are built, and card search is built but hidden from the menu; see below |
 | M6 Release | Not started |
 
 ## What M1 delivers
@@ -161,7 +161,9 @@ Updated 2026-11-21. One page; the plan is in [ROADMAP.md](./ROADMAP.md).
   comfortable row density setting and an account settings dialog.
 - **Sign-in.** Signs in and out against the existing accounts API.
 - **Card search.** A dense table over the catalog search with expandable
-  rows showing printings, finishes, prices and legality, and paging.
+  rows showing printings, finishes, prices and legality, and paging. Hidden
+  from the menu until it can show owned counts and add to a collection or
+  deck; it still opens by direct URL (`#/cards`).
 - **Collection.** A dense table with search, filters for set, colour, finish
   and location, sort and paging; rows by card or by lot, each card expanding
   to its printings with finish, condition, location and quantity. Quantities

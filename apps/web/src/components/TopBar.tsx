@@ -30,10 +30,10 @@ export const TopBar: React.FC<TopBarProps> = ({
       <div className="topr">
         <a
           className="brand"
-          href={user?.role === 'admin' ? '#/admin' : user ? '#/collection' : '#/cards'}
+          href={user?.role === 'admin' ? '#/admin' : user ? '#/collection' : '#/login'}
           onClick={(e) => {
             e.preventDefault();
-            onNavigate(user?.role === 'admin' ? 'admin' : user ? 'collection' : 'cards');
+            onNavigate(user?.role === 'admin' ? 'admin' : user ? 'collection' : 'login');
           }}
           aria-label="Arcana home"
         >
@@ -42,16 +42,6 @@ export const TopBar: React.FC<TopBarProps> = ({
 
         {user?.role !== 'admin' && (
           <nav aria-label="Primary">
-            <a
-              href="#/cards"
-              aria-current={currentRoute === 'cards' ? 'page' : undefined}
-              onClick={(e) => {
-                e.preventDefault();
-                onNavigate('cards');
-              }}
-            >
-              Cards
-            </a>
             <a
               href="#/collection"
               aria-current={currentRoute === 'collection' ? 'page' : undefined}

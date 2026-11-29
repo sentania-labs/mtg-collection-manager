@@ -188,7 +188,7 @@ export const App: React.FC = () => {
             onSuccess={(authedUser) => {
               setUser(authedUser);
               setActionLink(null);
-              navigate(authedUser.role === 'admin' ? 'admin' : 'cards');
+              navigate(authedUser.role === 'admin' ? 'admin' : 'collection');
               // Reload catalog status once signed in
               api
                 .getCatalogStatus()
