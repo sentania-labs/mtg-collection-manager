@@ -7,7 +7,7 @@ on:
 
 jobs:
   release:
-    runs-on: lab
+    runs-on: ubuntu-24.04
     permissions:
       contents: write
     steps:

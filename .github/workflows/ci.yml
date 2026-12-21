@@ -16,9 +16,8 @@ concurrency:
 jobs:
   static:
     name: Lint, typecheck, unit tests, chart
-    # Needs neither the lab network nor a Docker daemon. The repository is
-    # private, so this runs on the lab pool to stay off metered minutes.
-    runs-on: lab
+    # Needs neither the lab network nor a Docker daemon, so GitHub-hosted.
+    runs-on: ubuntu-24.04
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -33,7 +32,7 @@ jobs:
       - run: pnpm run build
       - run: pnpm run test:unit
       - name: Install helm and kubeconform
-        # The lab runner has no sudo and a read-only /usr/local.
+        # Installed into a temp directory, so no sudo is needed.
         run: |
           scripts/ci-install-chart-tools.sh "$RUNNER_TEMP/bin"
           echo "$RUNNER_TEMP/bin" >> "$GITHUB_PATH"
