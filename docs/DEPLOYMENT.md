@@ -9,7 +9,7 @@ the chart start both.
 
 Each `vMAJOR.MINOR.PATCH` tag is published as
 `ghcr.io/sentania-labs/arcana:<tag>`, after the Compose smoke test has passed
-against that build. The package is private, like this repository, so pulling
+against that build. The package is private, so pulling
 it needs a credential with `read:packages`. `docker compose up -d --build`,
 as below, builds the image from this repository instead.
 
